@@ -48,7 +48,7 @@ Use **Request a Feature** or **Report a Bug** in the app's Settings, or [open an
 
 ## Credits and license
 
-Made by Alexander Bindas with the help of Claude Code. Future versions will use Codex.
+Made by Alexander Bindas with the help of Claude Code and now Codex.
 Made for Absegami High School
 
 Pictographic symbols are the property of the Government of Aragón and were created by Sergio Palao for [ARASAAC](https://arasaac.org), which distributes them under the [Creative Commons BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) license. Because of this, Expressive Keyboard is non-commercial, and any use of the pictograms must give the same credit and share under the same license.
