@@ -1,0 +1,117 @@
+//
+//  PictogramView.swift
+//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//
+//  Shows a word's ARASAAC pictogram, or its emoji when it doesn't have one
+//  (for example a custom word the person added).
+//
+
+import SwiftUI
+import UIKit
+
+/// Finds the pictogram to show for a word. Everything here works offline: pictograms are
+/// either bundled with the app or were saved to the shared container when they were chosen.
+nonisolated enum Pictograms {
+    /// Every pictogram ID that ships in the asset catalog.
+    static let bundledIDs = Set(BuiltInPictograms.ids.values)
+
+    /// Pictograms loaded from the shared container, kept so scrolling doesn't re-read files.
+    /// (NSCache is thread-safe.)
+    nonisolated(unsafe) private static let cache = NSCache<NSNumber, UIImage>()
+
+    /// The pictogram ID to show for a word, or `nil` for none.
+    /// - Parameters:
+    ///   - text: The word, used to find a matching built-in pictogram.
+    ///   - chosenID: The word's `pictogramID` (`nil` automatic, `0` none, otherwise a picked one).
+    static func resolvedID(text: String, chosenID: Int?) -> Int? {
+        switch chosenID {
+        case 0:
+            return nil
+        case let id? where isAvailable(id):
+            return id
+        default:
+            // Automatic, or a picked pictogram whose file hasn't been downloaded on this
+            // device yet (e.g. right after importing a backup): use the built-in match.
+            return BuiltInPictograms.id(for: text)
+        }
+    }
+
+    /// Whether the pictogram can be shown right now without the internet.
+    static func isAvailable(_ id: Int) -> Bool {
+        bundledIDs.contains(id) || cache.object(forKey: id as NSNumber) != nil || SharedStorage.hasSavedPictogram(id)
+    }
+
+    /// The image for an available pictogram.
+    static func image(for id: Int) -> Image? {
+        if bundledIDs.contains(id) {
+            return Image("arasaac_\(id)")
+        }
+        if let cached = cache.object(forKey: id as NSNumber) {
+            return Image(uiImage: cached)
+        }
+        guard let uiImage = UIImage(contentsOfFile: SharedStorage.pictogramURL(for: id).path()) else {
+            return nil
+        }
+        cache.setObject(uiImage, forKey: id as NSNumber)
+        return Image(uiImage: uiImage)
+    }
+}
+
+/// A word's picture: its pictogram if it has one, otherwise its emoji.
+struct PictogramView: View {
+    /// The word or category name, used to find its pictogram.
+    let text: String
+    /// Shown when there's no pictogram for `text`.
+    let fallbackSymbol: String
+    /// Height (and width) of the picture.
+    let size: CGFloat
+    /// The word's chosen pictogram, if any (see `AACWord.pictogramID`).
+    var pictogramID: Int? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let id = Pictograms.resolvedID(text: text, chosenID: pictogramID),
+           let image = Pictograms.image(for: id) {
+            image
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .padding(colorScheme == .dark ? size * 0.06 : 0)
+                .frame(width: size, height: size)
+                // Pictograms are drawn for a white page; in Dark Mode a white card keeps
+                // their black outlines visible.
+                .background {
+                    if colorScheme == .dark {
+                        RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
+                            .fill(.white)
+                    }
+                }
+                .accessibilityHidden(true)
+        } else if !fallbackSymbol.isEmpty {
+            Text(fallbackSymbol)
+                .font(.system(size: size * 0.8))
+                .frame(height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension PictogramView {
+    /// The picture for a word or phrase, honoring a pictogram the person chose.
+    init(word: AACWord, size: CGFloat) {
+        self.init(text: word.text, fallbackSymbol: word.symbol, size: size, pictogramID: word.pictogramID)
+    }
+}
+
+extension AACWord {
+    /// The pictogram this word shows, if any.
+    var resolvedPictogramID: Int? {
+        Pictograms.resolvedID(text: text, chosenID: pictogramID)
+    }
+
+    /// Whether this word has a picture to show (a pictogram or an emoji).
+    var hasPicture: Bool {
+        resolvedPictogramID != nil || !symbol.isEmpty
+    }
+}

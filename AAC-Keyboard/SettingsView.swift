@@ -1,0 +1,331 @@
+//
+//  SettingsView.swift
+//  AAC-Keyboard
+//
+//  The word bank tools, setup guide, feedback links, and resets. How the keyboard looks
+//  and sounds is in Customize.
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @Environment(WordBankStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var isImporting = false
+    /// A word bank read from a file, waiting for the person to choose Add or Replace.
+    @State private var pendingImport: WordBank?
+    @State private var importError: String?
+    @State private var isShowingSetupGuide = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ShareLink(
+                        item: WordBankBackup(bank: store.bank),
+                        preview: SharePreview("Expressive Keyboard Word Bank", image: Image(systemName: "square.grid.2x2.fill"))
+                    ) {
+                        Label("Back Up or Share Word Bank", systemImage: "square.and.arrow.up")
+                    }
+                    Button("Import Word Bank…", systemImage: "square.and.arrow.down") {
+                        isImporting = true
+                    }
+                    // Attached to the button so on iPad and iPhone Duo it points at it.
+                    .confirmationDialog(
+                        "Import Word Bank",
+                        isPresented: Binding(
+                            get: { pendingImport != nil },
+                            set: { if !$0 { pendingImport = nil } }
+                        ),
+                        titleVisibility: .visible,
+                        presenting: pendingImport
+                    ) { imported in
+                        Button("Add to My Words") {
+                            store.importBank(imported, replacing: false)
+                        }
+                        Button("Replace My Words", role: .destructive) {
+                            store.importBank(imported, replacing: true)
+                        }
+                    } message: { imported in
+                        Text("This file has \(imported.summary). Add the ones you don't have yet, or replace your whole word bank with it?")
+                    }
+                    NavigationLink {
+                        MoreWordsView()
+                    } label: {
+                        Label("Download More Words", systemImage: "arrow.down.circle")
+                    }
+                } header: {
+                    Text("Word Bank")
+                } footer: {
+                    Text("Save a backup to Files, or send your words to a family member, teacher, or therapist.")
+                }
+
+                Section {
+                    Button("Keyboard Setup Guide", systemImage: "keyboard") {
+                        isShowingSetupGuide = true
+                    }
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("Walks through adding Expressive Keyboard and turning on Full Access again.")
+                }
+
+                Section {
+                    LabeledContent("Language", value: store.settings.language.displayName)
+                    if let url = Feedback.emailURL(for: .feature) {
+                        Link(destination: url) {
+                            Label("Request a Feature", systemImage: "lightbulb")
+                        }
+                    }
+                    if let url = Feedback.emailURL(for: .bug) {
+                        Link(destination: url) {
+                            Label("Report a Bug", systemImage: "ladybug")
+                        }
+                    }
+                } header: {
+                    Text("Other")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("More languages coming soon!")
+                        // Attribution required by the ARASAAC license (CC BY-NC-SA 4.0).
+                        ARASAACLogo()
+                        Text("Pictographic symbols are the property of the Government of Aragón and were created by Sergio Palao for [ARASAAC](https://arasaac.org), which distributes them under the [Creative Commons BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/4.0/) license.")
+                    }
+                }
+
+                Section {
+                    ForEach(ResetOption.allCases) { option in
+                        ResetButton(option: option) { reset(option) }
+                    }
+                } header: {
+                    Text("Reset")
+                } footer: {
+                    Text("Reset Everything puts the app back the way it was when you first installed it.")
+                }
+            }
+            .navigationTitle("Settings")
+            // Beside the iPad sidebar, keep the title on the button line to save space at the top.
+            .toolbarTitleDisplayMode(horizontalSizeClass == .regular ? .inlineLarge : .automatic)
+            .fullScreenCover(isPresented: $isShowingSetupGuide) {
+                OnboardingView { isShowingSetupGuide = false }
+            }
+            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
+                do {
+                    pendingImport = try WordBankBackup.load(from: result.get())
+                } catch {
+                    importError = "That file isn't an Expressive Keyboard word bank, or it couldn't be opened."
+                }
+            }
+            .alert(
+                "Couldn't Import",
+                isPresented: Binding(
+                    get: { importError != nil },
+                    set: { if !$0 { importError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importError ?? "")
+            }
+        }
+    }
+
+    private func reset(_ option: ResetOption) {
+        switch option {
+        case .categories: store.restoreBuiltInCategories()
+        case .wordBank: store.resetWordBank()
+        case .settings: store.resetSettings()
+        case .predictions: store.resetPredictions()
+        case .everything: store.resetEverything()
+        }
+    }
+}
+
+/// A reset button that asks first. The warning is attached to the button itself, so on
+/// iPad and the unfolded iPhone Duo it points at the button that was tapped instead of
+/// floating somewhere else on the screen. Reset Everything asks with a centered alert,
+/// since it removes everything.
+private struct ResetButton: View {
+    let option: ResetOption
+    let action: () -> Void
+
+    @State private var isConfirming = false
+
+    var body: some View {
+        // Restoring categories only adds things back, so it isn't shown in red.
+        Button(option.title, systemImage: option.systemImage, role: option == .categories ? nil : .destructive) {
+            isConfirming = true
+        }
+        .accessibilityIdentifier("reset-\(option.rawValue)")
+        .modifier(ResetConfirmation(option: option, isPresented: $isConfirming, action: action))
+    }
+}
+
+private struct ResetConfirmation: ViewModifier {
+    let option: ResetOption
+    @Binding var isPresented: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if option == .everything {
+            content.alert(option.confirmationTitle, isPresented: $isPresented) {
+                Button("Cancel", role: .cancel) {}
+                confirmButton
+            } message: {
+                Text(option.message)
+            }
+        } else {
+            content.confirmationDialog(option.confirmationTitle, isPresented: $isPresented, titleVisibility: .visible) {
+                confirmButton
+            } message: {
+                Text(option.message)
+            }
+        }
+    }
+
+    private var confirmButton: some View {
+        Button(option.confirmButtonTitle, role: option == .categories ? nil : .destructive, action: action)
+            .accessibilityIdentifier("confirmReset")
+    }
+}
+
+/// The things Settings can put back to their defaults.
+private enum ResetOption: String, CaseIterable, Identifiable {
+    case categories, wordBank, settings, predictions, everything
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .categories: "Restore Deleted Categories"
+        case .wordBank: "Reset Word Bank"
+        case .settings: "Reset Settings"
+        case .predictions: "Reset Learned Predictions"
+        case .everything: "Reset Everything"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .categories: "folder.badge.plus"
+        case .wordBank: "square.grid.2x2"
+        case .settings: "slider.horizontal.3"
+        case .predictions: "text.word.spacing"
+        case .everything: "arrow.counterclockwise"
+        }
+    }
+
+    var confirmationTitle: String {
+        switch self {
+        case .categories: "Restore deleted categories?"
+        case .wordBank: "Reset the word bank?"
+        case .settings: "Reset all settings?"
+        case .predictions: "Reset learned predictions?"
+        case .everything: "Reset everything to the app's defaults?"
+        }
+    }
+
+    var confirmButtonTitle: String {
+        switch self {
+        case .categories: "Restore Categories"
+        case .everything: "Reset Everything"
+        default: title
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .categories:
+            "Any built-in categories you deleted will come back with their original words. Your own categories, words, and phrases are kept."
+        case .wordBank:
+            "Your custom categories, words, and phrases will be replaced with the built-in word bank."
+        case .settings:
+            "Everything in Customize (size, buttons, typing, speech, and feel) goes back to its default. Your words are kept."
+        case .predictions:
+            "The keyboard will forget the word patterns it learned from you. This takes effect the next time the keyboard opens."
+        case .everything:
+            "Your custom categories, words, phrases, settings, and learned predictions will all be removed."
+        }
+    }
+}
+
+#Preview {
+    SettingsView()
+        .environment(WordBankStore())
+}
+
+/// Builds the "Request a Feature" and "Report a Bug" emails.
+enum Feedback {
+    static let address = "ajbindas0514@gmail.com"
+
+    enum Kind {
+        case feature, bug
+
+        var subject: String {
+            switch self {
+            case .feature: "Feature Request: Expressive Keyboard"
+            case .bug: "Bug Report: Expressive Keyboard"
+            }
+        }
+
+        var prompt: String {
+            switch self {
+            case .feature: "What would you like Expressive Keyboard to do?\n\n"
+            case .bug: "What happened?\n\n\nWhat did you expect to happen?\n\n\nSteps to make it happen again:\n\n"
+            }
+        }
+    }
+
+    /// A mailto: link with the subject filled in and the app, iOS and device details
+    /// at the bottom of the message.
+    static func emailURL(for kind: Kind) -> URL? {
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = address
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: kind.subject),
+            URLQueryItem(name: "body", value: kind.prompt + "\n---\n" + deviceDetails),
+        ]
+        return components.url
+    }
+
+    private static var deviceDetails: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return """
+        App: Expressive Keyboard \(version) (\(build))
+        iOS: \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)
+        Device: \(deviceModel)
+        """
+    }
+
+    /// The hardware identifier, e.g. "iPhone18,1" (the simulator reports its host Mac's).
+    private static var deviceModel: String {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return simulated + " (Simulator)"
+        }
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        return withUnsafeBytes(of: &systemInfo.machine) { buffer in
+            String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+}
+
+/// ARASAAC's logo, shown small beside the pictogram attribution. Hidden from VoiceOver
+/// because the text next to it already names ARASAAC.
+struct ARASAACLogo: View {
+    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 20
+
+    var body: some View {
+        Image("ARASAACLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: height)
+            .accessibilityHidden(true)
+    }
+}

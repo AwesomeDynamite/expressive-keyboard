@@ -9,6 +9,34 @@
 			<key>orderHint</key>
 			<integer>0</integer>
 		</dict>
+		<key>AACKeyboard.xcscheme_^#shared#^_</key>
+		<dict>
+			<key>orderHint</key>
+			<integer>1</integer>
+		</dict>
+	</dict>
+	<key>SuppressBuildableAutocreation</key>
+	<dict>
+		<key>2325443630D590930099996D</key>
+		<dict>
+			<key>primary</key>
+			<true/>
+		</dict>
+		<key>23D09E8830D58E520046BF39</key>
+		<dict>
+			<key>primary</key>
+			<true/>
+		</dict>
+		<key>23D09E9730D58E530046BF39</key>
+		<dict>
+			<key>primary</key>
+			<true/>
+		</dict>
+		<key>23D09EA130D58E530046BF39</key>
+		<dict>
+			<key>primary</key>
+			<true/>
+		</dict>
 	</dict>
 </dict>
 </plist>

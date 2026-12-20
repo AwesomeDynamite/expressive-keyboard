@@ -6,56 +6,65 @@
 //
 
 import SwiftUI
-import SwiftData
 
+/// Root of the app. On iPad everything lives in the Word Bank's sidebar, with Customize and
+/// Settings pinned under the categories, so there's no tab bar. On every iPhone, including
+/// the iPhone Duo folded or unfolded, the screens are tabs along the bottom.
+/// The first time the app opens, a setup guide walks through adding the keyboard.
 struct ContentView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query private var items: [Item]
+    @Environment(WordBankStore.self) private var store
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        NavigationSplitView {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-                    } label: {
-                        Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
-                    }
-                }
-                .onDelete(perform: deleteItems)
+        Group {
+            if horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad {
+                // iPad: one sidebar holds everything, no tab bar.
+                WordBankView(showsAppSections: true)
+            } else {
+                tabs
             }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
-                }
-                ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
-                    }
-                }
+        }
+        // Folding or unfolding the iPhone Duo changes the screen size; re-check whether the
+        // app should be held in portrait (see AppDelegate).
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            AppDelegate.refreshSupportedOrientations()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                store.reloadSettings()
             }
-        } detail: {
-            Text("Select an item")
+        }
+        .task {
+            await store.restoreMissingPictograms()
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { !hasCompletedOnboarding },
+            set: { if !$0 { hasCompletedOnboarding = true } }
+        )) {
+            OnboardingView { hasCompletedOnboarding = true }
         }
     }
 
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(timestamp: Date())
-            modelContext.insert(newItem)
-        }
-    }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            for index in offsets {
-                modelContext.delete(items[index])
+    /// iPhone (including the iPhone Duo) and narrow iPad windows: tabs along the bottom.
+    private var tabs: some View {
+        TabView {
+            Tab("Word Bank", systemImage: "square.grid.2x2.fill") {
+                WordBankView()
+            }
+            Tab("Customize", systemImage: "keyboard.badge.ellipsis.fill") {
+                CustomizeView()
+            }
+            Tab("Settings", systemImage: "gearshape.fill") {
+                SettingsView()
             }
         }
+        .tabViewStyle(.tabBarOnly)
     }
 }
 
 #Preview {
     ContentView()
-        .modelContainer(for: Item.self, inMemory: true)
+        .environment(WordBankStore())
 }
