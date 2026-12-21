@@ -7,7 +7,7 @@ An AAC (augmentative and alternative communication) app and custom keyboard for 
 - **Words with pictures.** Nearly 2,000 everyday words with [ARASAAC](https://arasaac.org) pictograms, sorted into color-coded categories (Core, People, Actions, Feelings, and more).
 - **Speaks out loud.** Hear each word as you tap it, or the whole sentence at once.
 - **Favorites and phrases.** Keep the words and sentences you use most right at the front.
-- **Word predictions.** The keyboard suggests the words you're likely to use next, learned on your device.
+- **Word predictions.** Grammatically correct next-word suggestions that learn how you talk, on your device. Uses Apple Intelligence on supported devices and a built-in engine everywhere else.
 - **Your own words.** Add words and pick a picture by searching all of ARASAAC, with search suggestions as you type.
 - **Download More Words.** Add thousands more pictograms by topic.
 - **Customize.** Change button size, pictures, labels, colors, haptics, and the speaking voice, with a live preview.

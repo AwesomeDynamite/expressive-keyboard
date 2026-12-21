@@ -14,6 +14,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(WordBankStore.self) private var store
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("hasAgreedToPrivacyPolicy") private var hasAgreedToPrivacyPolicy = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -39,11 +40,16 @@ struct ContentView: View {
         .task {
             await store.restoreMissingPictograms()
         }
+        // First the privacy agreement (once), then the setup guide.
         .fullScreenCover(isPresented: Binding(
-            get: { !hasCompletedOnboarding },
-            set: { if !$0 { hasCompletedOnboarding = true } }
+            get: { !hasAgreedToPrivacyPolicy || !hasCompletedOnboarding },
+            set: { if !$0 { hasAgreedToPrivacyPolicy = true; hasCompletedOnboarding = true } }
         )) {
-            OnboardingView { hasCompletedOnboarding = true }
+            if hasAgreedToPrivacyPolicy {
+                OnboardingView { hasCompletedOnboarding = true }
+            } else {
+                PrivacyAgreementView { hasAgreedToPrivacyPolicy = true }
+            }
         }
     }
 

@@ -21,9 +21,11 @@ struct AAC_KeyboardApp: App {
         if arguments.contains("-resetForUITests") {
             store.resetEverything()
             UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
+            UserDefaults.standard.removeObject(forKey: "hasAgreedToPrivacyPolicy")
         }
         if arguments.contains("-skipOnboarding") {
             UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
+            UserDefaults.standard.set(true, forKey: "hasAgreedToPrivacyPolicy")
         }
         _store = State(initialValue: store)
     }

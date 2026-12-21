@@ -10,8 +10,24 @@ Expressive Keyboard is built so that what you say stays with you. The app and th
 
 - **Your word bank** (words, phrases, categories, favorites, and pictures you choose) and **your settings** are saved only on your device. The app and the keyboard share them with each other on your device, and nowhere else.
 - **Photos** you take or choose for a word are saved small on your device and never uploaded. The camera is used only when you tap Take Photo.
-- **What you type with the keyboard** is never saved, sent, or shared. The keyboard learns which words you use often to suggest them, and that information also stays on your device.
+- **What you type with the keyboard** is never sent or shared. To predict your next word, the keyboard learns from it on your device (see below).
 - **Full Access** is used only to speak words out loud, play key-press haptics, and read your word bank from the app. Expressive Keyboard doesn't use Full Access to send anything off your device. The keyboard works without Full Access, just without speech and haptics.
+
+## Word predictions
+
+The keyboard suggests the words you're likely to use next. Everything below happens only on your device, and nothing is ever uploaded.
+
+- **What it learns.** Which words you use and which words usually come after which. It learns from the words you tap and, at the end of each sentence, from the whole sentence, including words you dictate. It doesn't keep a copy of your messages, only word counts.
+- **Where it's kept.** Only inside the keyboard on your device. It isn't shared with the app, backed up by Expressive Keyboard, or sent to me or anyone else.
+- **What it never learns from.** Password, email address, web address, phone number, number, and credit card fields. Numbers and email or web addresses are skipped everywhere.
+- **Contact names and text replacements.** iOS gives every keyboard a list of your contacts' names and the text replacements you set up in Settings, so it can suggest them. Expressive Keyboard reads this list on your device, keeps it only in memory while the keyboard is open, and never saves or sends it.
+- **Grammar and everyday words.** Built-in rules and word lists help suggestions make correct sentences. They run on your device and need no internet.
+- **Apple Intelligence (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. You can turn it off in **Customize › Prediction Engine**. On devices without Apple Intelligence, or when it's off, the built-in engine is used.
+- **Turning it off or erasing it.** Turn off **Predict Next Word** in **Customize**, or erase what the keyboard learned with **Settings › Reset Learned Predictions**.
+
+## Agreeing to this policy
+
+The first time you open Expressive Keyboard, it shows a summary of this policy with a link to read it in full, and asks you to agree before you continue.
 
 ## When the app uses the internet
 
@@ -44,7 +60,7 @@ Expressive Keyboard doesn't knowingly collect personal information from anyone, 
 
 ## Deleting your data
 
-Your data lives only on your device. To remove it, use **Settings › Reset Everything** in the app, or delete the app.
+Your data lives only on your device. To remove it, use **Settings › Reset Everything** in the app, or delete the app. To erase only what the keyboard learned for predictions, use **Settings › Reset Learned Predictions**.
 
 ## Changes
 

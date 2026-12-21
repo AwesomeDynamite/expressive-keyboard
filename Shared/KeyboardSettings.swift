@@ -78,6 +78,8 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
     var autoCapitalize = true
     /// Show a QuickType-style bar of predicted next words above the keyboard.
     var showPredictions = true
+    /// Let Apple Intelligence (on the device, iOS 26 or later) pick the best predictions.
+    var useAppleIntelligence = true
     var speakWords = true
     var speechRate: Double = Double(AVSpeechUtteranceDefaultSpeechRate)
     /// Identifier of the chosen `AVSpeechSynthesisVoice`, or `nil` for the system default.
@@ -111,6 +113,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         colorCoding = try container.decodeIfPresent(Bool.self, forKey: .colorCoding) ?? defaults.colorCoding
         autoCapitalize = try container.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? defaults.autoCapitalize
         showPredictions = try container.decodeIfPresent(Bool.self, forKey: .showPredictions) ?? defaults.showPredictions
+        useAppleIntelligence = try container.decodeIfPresent(Bool.self, forKey: .useAppleIntelligence) ?? defaults.useAppleIntelligence
         speakWords = try container.decodeIfPresent(Bool.self, forKey: .speakWords) ?? defaults.speakWords
         speechRate = try container.decodeIfPresent(Double.self, forKey: .speechRate) ?? defaults.speechRate
         voiceIdentifier = try container.decodeIfPresent(String.self, forKey: .voiceIdentifier)

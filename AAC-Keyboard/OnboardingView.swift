@@ -266,7 +266,7 @@ private struct StepCard: View {
 }
 
 /// An icon with a short title and explanation.
-private struct FeatureRow: View {
+struct FeatureRow: View {
     let symbol: String
     let title: String
     let text: String

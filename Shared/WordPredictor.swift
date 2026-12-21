@@ -12,7 +12,15 @@
 //     the same one word (bigram). Recent use counts more than old use.
 //  3. Built-in AAC sentence patterns, used before much has been learned.
 //  4. Grammar: the kind of the previous word (pronoun, verb, …) suggests the kind of the
-//     next one, filled in with common core words and the person's favorites.
+//     next one, filled in with common core words and the person's favorites. English rules
+//     (see PredictionGrammar) then keep suggestions grammatical: "he wants", "I am",
+//     "to go", "an apple", making verb forms the word bank doesn't have.
+//  5. Knowledge: the time of day ("good morning", "dinner"), common English words, and
+//     iOS's own keyboard vocabulary (contact names and text replacements).
+//
+//  It learns from every word the person taps and, at the end of each sentence, from the
+//  whole sentence, including words typed by dictation (never in password, email, number,
+//  or web address fields).
 //
 //  If there's a partly typed word before the cursor (from dictation or another keyboard),
 //  suggestions complete or correct that word instead, ranked by the same signals.
@@ -29,6 +37,22 @@ nonisolated struct WordPredictor {
     private var model: Model
     /// The last thing learned, so it can be taken back if the person deletes it right away.
     private var lastLearned: LearnedEvent?
+    /// Positions in the current sentence already learned from taps, so learning the whole
+    /// sentence at the end doesn't count them twice.
+    private var learnedPositions: Set<Int> = []
+    /// The last sentence learned, so the same sentence isn't learned twice.
+    private var lastLearnedSentence = ""
+    /// Contact names and text replacements from iOS (see `setLexicon`). Not saved; the
+    /// keyboard asks iOS for them each time it opens.
+    private var lexicon: [LexiconEntry] = []
+    private var names: Set<String> = []
+
+    /// A word iOS knows for this person: a contact's name, or a text replacement
+    /// ("omw" → "On my way!").
+    struct LexiconEntry {
+        var input: String
+        var text: String
+    }
 
     init() {
         model = Model()
@@ -100,7 +124,44 @@ nonisolated struct WordPredictor {
         let unit = Self.normalized(text)
         guard !unit.isEmpty else { return }
         let context = Self.parse(contextBefore)
+        if context.tokens.isEmpty { learnedPositions = [] }
+        let start = context.tokens.count
+        learnedPositions.formUnion(start..<(start + Self.tokens(in: unit).count))
         lastLearned = record(unit, afterTokens: context.tokens)
+    }
+
+    /// Learns a finished sentence, including words that weren't tapped (dictation, pasting),
+    /// so predictions follow how this person really talks. Words already learned from taps
+    /// aren't counted again, and anything that isn't a plain word (numbers, email or web
+    /// addresses) is skipped.
+    mutating func learnSentence(_ sentence: String) {
+        defer {
+            learnedPositions = []
+            lastLearned = nil
+        }
+        let words = Self.tokens(in: sentence)
+        let key = words.joined(separator: " ")
+        guard !words.isEmpty, words.count <= 40, key != lastLearnedSentence else { return }
+        lastLearnedSentence = key
+        for index in words.indices where !learnedPositions.contains(index) && Self.isLearnableWord(words[index]) {
+            record(words[index], afterTokens: Array(words[..<index]))
+        }
+    }
+
+    private static func isLearnableWord(_ word: String) -> Bool {
+        word.count <= 24 && word.allSatisfy { $0.isLetter || $0 == "'" || $0 == "-" }
+    }
+
+    /// Adds iOS's keyboard vocabulary: contact names (offered when completing a word and
+    /// understood as people in sentences) and text replacements.
+    mutating func setLexicon(_ entries: [LexiconEntry]) {
+        lexicon = Array(entries.prefix(5000))
+        names = Set(entries.compactMap { entry in
+            // A name is its own input, a single capitalized word.
+            guard entry.input == entry.text, entry.text.first?.isUppercase == true,
+                  !entry.text.contains(" ") else { return nil }
+            return entry.text.lowercased()
+        })
     }
 
     /// Takes back the most recent `learn` if the person deleted that word right away,
@@ -153,14 +214,47 @@ nonisolated struct WordPredictor {
             return completions(for: context, index: index)
         }
 
+        return Self.deduplicated(rankedNextWords(for: context, bank: bank, index: index), excluding: context.tokens.last)
+    }
+
+    /// More candidates than the bar shows, best first, for Apple Intelligence to choose from.
+    @MainActor
+    func candidates(for contextBefore: String, in bank: WordBank, limit: Int = 12) -> [AACWord] {
+        let context = Self.parse(contextBefore)
+        guard context.partial.isEmpty else { return [] }
+        let index = Self.wordIndex(for: bank)
+        var seen: Set<String> = []
+        return rankedNextWords(for: context, bank: bank, index: index)
+            .filter { seen.insert(Self.normalized($0.text)).inserted && Self.normalized($0.text) != context.tokens.last }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    /// A tile for a word Apple Intelligence suggested: the bank word with its picture, a word
+    /// form of a bank word, or a plain word.
+    @MainActor
+    func word(forSuggestion text: String, in bank: WordBank) -> AACWord? {
+        let unit = Self.normalized(text)
+        guard !unit.isEmpty, unit.split(separator: " ").count <= 3,
+              unit.allSatisfy({ $0.isLetter || $0 == "'" || $0 == " " || $0 == "-" }) else { return nil }
+        let index = Self.wordIndex(for: bank)
+        if let word = index[unit] { return word }
+        return AACWord(text: Self.displayText(for: unit), symbol: "", kind: Self.builtInKinds[unit] ?? .misc)
+    }
+
+    /// Every next-word candidate, best first: saved-phrase endings, then everything scored.
+    private func rankedNextWords(for context: ParsedContext, bank: WordBank, index: [String: AACWord]) -> [AACWord] {
         var scores: [String: Double] = [:]
         addContextScores(to: &scores, context: context, index: index)
+        addTimeOfDayScores(to: &scores, context: context)
         addGrammarScores(to: &scores, context: context, index: index)
         applyPenalties(to: &scores, context: context, index: index)
+        var derived: [String: AACWord] = [:]
+        applyGrammarRules(to: &scores, derived: &derived, context: context, index: index)
 
         var results = phraseContinuations(for: context, phrases: bank.phrases)
-        results += Self.ranked(scores).compactMap { word(for: $0, index: index) }
-        return Self.deduplicated(results, excluding: context.tokens.last)
+        results += Self.ranked(scores).compactMap { word(for: $0, index: index, derived: derived) }
+        return results
     }
 
     // MARK: Scoring
@@ -186,8 +280,11 @@ nonisolated struct WordPredictor {
         // Built-in patterns, limited to words that are in the person's word bank.
         func addPattern(_ key: String, weight: Double) {
             guard let list = Self.patterns[key] else { return }
-            for (rank, unit) in list.enumerated() where index[unit] != nil {
-                scores[unit, default: 0] += weight / Double(rank + 1).squareRoot()
+            for (rank, unit) in list.enumerated() {
+                // Words in the person's bank (with pictures) come first; other common
+                // words still count, so suggestions stay knowledgeable.
+                let inBank = index[unit] != nil
+                scores[unit, default: 0] += weight * (inBank ? 1 : 0.5) / Double(rank + 1).squareRoot()
             }
         }
         // When there's a two-word pattern ("can you"), lean on it over the one-word one ("you"),
@@ -221,6 +318,75 @@ nonisolated struct WordPredictor {
             guard familiarity > 0 else { continue }
             scores[unit, default: 0] += Weight.grammar * kindWeight * familiarity
         }
+    }
+
+    /// Greetings and meals that fit the time of day ("good morning", "dinner").
+    private func addTimeOfDayScores(to scores: inout [String: Double], context: ParsedContext, now: Date = .now) {
+        let hour = Calendar.current.component(.hour, from: now)
+        let (greeting, meal): (String, String) = switch hour {
+        case 5..<11: ("morning", "breakfast")
+        case 11..<14: ("afternoon", "lunch")
+        case 14..<17: ("afternoon", "snack")
+        case 17..<21: ("evening", "dinner")
+        default: ("night", "bed")
+        }
+        let last = context.tokens.last
+        if context.tokens.isEmpty {
+            scores["good \(greeting)", default: 0] += 0.4
+        } else if last == "good" {
+            scores[greeting, default: 0] += 1.5
+        } else if let last, ["for", "eat", "have", "want", "make", "after", "before", "time"].contains(last) {
+            scores[meal, default: 0] += 0.8
+        } else if last == "to", hour >= 20 || hour < 5 {
+            scores["bed", default: 0] += 0.6
+        }
+    }
+
+    /// Makes suggestions grammatical for where the sentence is (see PredictionGrammar):
+    /// boosts words that fit, demotes ones that don't ("I wants", "the go"), and offers
+    /// verb forms the bank doesn't have ("she" → "wants", with the picture for "want").
+    private func applyGrammarRules(
+        to scores: inout [String: Double],
+        derived: inout [String: AACWord],
+        context: ParsedContext,
+        index: [String: AACWord]
+    ) {
+        let kindOf: (String) -> WordKind? = { index[$0]?.kind ?? Self.builtInKinds[$0] }
+        let isKnownVerb: (String) -> Bool = { kindOf($0) == .verb }
+        let slot = PredictionGrammar.slot(after: context.tokens, kindOf: kindOf, isName: { names.contains($0) })
+        guard slot != .start, slot != .other else { return }
+
+        switch slot {
+        case .thirdPersonSubject:
+            // "she want" → "she wants": move each plain verb's score to its -s form.
+            for (unit, score) in scores where !unit.contains(" ") && isKnownVerb(unit)
+                && !PredictionGrammar.modals.contains(unit)
+                && !PredictionGrammar.isThirdPersonForm(unit, isKnownVerb: isKnownVerb) {
+                let form = PredictionGrammar.thirdPerson(of: unit)
+                if index[form] == nil, derived[form] == nil {
+                    derived[form] = Self.derivedWord(form, from: index[unit], kind: .verb)
+                }
+                scores[form, default: 0] += score
+            }
+            scores["is", default: 0] = max(scores["is"] ?? 0, 0.3)
+        case .baseSubject(let subject):
+            if let be = PredictionGrammar.beForm(for: subject) {
+                scores[be, default: 0] = max(scores[be] ?? 0, 0.25)
+            }
+        default:
+            break
+        }
+
+        for unit in scores.keys {
+            let kind = derived[unit]?.kind ?? kindOf(unit) ?? kindOf(String(unit.split(separator: " ").first ?? ""))
+            scores[unit, default: 0] *= PredictionGrammar.fit(unit, slot: slot, kind: kind, isKnownVerb: isKnownVerb)
+        }
+    }
+
+    /// A word form ("wants") shown with its base word's picture ("want").
+    private static func derivedWord(_ text: String, from base: AACWord?, kind: WordKind) -> AACWord {
+        guard let base else { return AACWord(text: text, symbol: "", kind: kind) }
+        return AACWord(text: text, symbol: base.symbol, kind: base.kind, pictogramID: base.resolvedPictogramID ?? base.pictogramID)
     }
 
     /// Avoids repeating what's already been said in this sentence.
@@ -269,21 +435,46 @@ nonisolated struct WordPredictor {
         let prefix = Self.normalized(context.partial)
         guard !prefix.isEmpty else { return [] }
 
-        // Everything the person might mean: bank words and words they've used before.
+        // A text replacement the person set up in iOS ("omw" → "On my way!") comes first.
+        var results: [AACWord] = lexicon
+            .filter { $0.input.lowercased() == prefix && $0.input != $0.text }
+            .prefix(1)
+            .map { AACWord(text: $0.text, symbol: "", kind: .misc) }
+
+        // Everything the person might mean: bank words, words they've used before, built-in
+        // words, and their contacts' names.
         var candidates = Set(index.keys.filter { $0.hasPrefix(prefix) && $0 != prefix })
         candidates.formUnion(model.vocabulary.filter { $0.hasPrefix(prefix) && $0 != prefix })
+        candidates.formUnion(Self.builtInKinds.keys.filter { $0.hasPrefix(prefix) && $0 != prefix })
+        let matchingNames = names.filter { $0.hasPrefix(prefix) && $0 != prefix }
+        candidates.formUnion(matchingNames)
 
         var contextScores: [String: Double] = [:]
         addContextScores(to: &contextScores, context: context, index: index)
         addGrammarScores(to: &contextScores, context: context, index: index)
+        var derived: [String: AACWord] = [:]
+        applyGrammarRules(to: &contextScores, derived: &derived, context: context, index: index)
+        let kindOf: (String) -> WordKind? = { index[$0]?.kind ?? Self.builtInKinds[$0] }
+        let slot = PredictionGrammar.slot(after: context.tokens, kindOf: kindOf, isName: { names.contains($0) })
 
         var scores: [String: Double] = [:]
         for unit in candidates {
             // Context first; shorter (more likely meant) words break ties.
-            scores[unit] = (contextScores[unit] ?? 0) + (index[unit] != nil ? 0.05 : 0) + 0.01 / Double(unit.count)
+            var score = (contextScores[unit] ?? 0) + (index[unit] != nil ? 0.05 : 0) + 0.01 / Double(unit.count)
+            if matchingNames.contains(unit) { score += 0.03 }
+            // Grammar counts here too, gently, since the person has already chosen the letters.
+            let fit = PredictionGrammar.fit(unit, slot: slot, kind: kindOf(unit), isKnownVerb: { kindOf($0) == .verb })
+            score *= fit.squareRoot()
+            scores[unit] = score
         }
 
-        var results = Self.ranked(scores).compactMap { word(for: $0, index: index, matchingCaseOf: context.partial) }
+        results += Self.ranked(scores).compactMap { unit -> AACWord? in
+            if matchingNames.contains(unit), index[unit] == nil {
+                // Contacts' names keep their capital letter.
+                return AACWord(text: unit.prefix(1).uppercased() + unit.dropFirst(), symbol: "", kind: .noun)
+            }
+            return word(for: unit, index: index, derived: derived, matchingCaseOf: context.partial)
+        }
 
         // Top up with the system dictionary (shown without a picture).
         if results.count < Self.suggestionCount {
@@ -313,17 +504,24 @@ nonisolated struct WordPredictor {
 
     /// The tile to show for a unit: the bank word (with its picture) if there is one,
     /// otherwise a plain word the person has used before.
-    private func word(for unit: String, index: [String: AACWord], matchingCaseOf partial: String = "") -> AACWord? {
-        if var word = index[unit] {
+    private func word(
+        for unit: String,
+        index: [String: AACWord],
+        derived: [String: AACWord] = [:],
+        matchingCaseOf partial: String = ""
+    ) -> AACWord? {
+        if var word = index[unit] ?? derived[unit] {
             // Completing "Wat" should show "Water", keeping the bank word's picture.
             if !partial.isEmpty, partial.first?.isUppercase == true {
                 word.text = Self.matchCase(word.text, to: partial)
             }
             return word
         }
-        guard model.vocabulary.contains(unit) else { return nil }
+        // Words they've used, or common words the predictor knows (shown with a matching
+        // built-in pictogram when there is one).
+        guard model.vocabulary.contains(unit) || Self.knownWords.contains(unit) else { return nil }
         let text = partial.isEmpty ? Self.displayText(for: unit) : Self.matchCase(unit, to: partial)
-        return AACWord(text: text, symbol: "", kind: .misc)
+        return AACWord(text: text, symbol: "", kind: Self.builtInKinds[unit] ?? .misc)
     }
 
     private static func ranked(_ scores: [String: Double]) -> [String] {
@@ -401,6 +599,14 @@ nonisolated struct WordPredictor {
     private struct ParsedContext {
         var tokens: [String]
         var partial: String
+    }
+
+    /// The sentence being typed: the text after the last . ! ? or new line.
+    static func currentSentence(in contextBefore: String) -> String {
+        let sentence = contextBefore
+            .split(omittingEmptySubsequences: false, whereSeparator: { ".!?\n".contains($0) })
+            .last.map(String.init) ?? ""
+        return sentence.trimmingCharacters(in: .whitespaces)
     }
 
     private static func parse(_ contextBefore: String) -> ParsedContext {
@@ -640,7 +846,95 @@ nonisolated extension WordPredictor {
         "give me": ["more", "the", "a", "that", "it"],
         "let's go": ["to", "home", "outside", "now", "play"],
         "all done": ["please", "now"],
+
+        // More everyday English
+        "i'm": ["hungry", "tired", "okay", "happy", "sad", "done", "sorry", "not", "going", "sick", "fine", "ready", "here", "excited", "scared"],
+        "it's": ["okay", "my turn", "hot", "cold", "fun", "time", "good", "too loud", "not fair", "mine"],
+        "you're": ["welcome", "funny", "nice", "my friend", "right"],
+        "we're": ["going", "done", "here", "ready", "friends"],
+        "they're": ["here", "going", "nice", "my friends"],
+        "he's": ["my", "here", "nice", "funny", "sad"],
+        "she's": ["my", "here", "nice", "funny", "sad"],
+        "i'll": ["be", "go", "do", "help", "see", "try", "wait"],
+        "good": ["morning", "night", "job", "idea", "afternoon", "evening", "luck"],
+        "thank": ["you"],
+        "excuse": ["me"],
+        "see you": ["later", "tomorrow", "soon", "too"],
+        "love you": ["too", "so much"],
+        "i love": ["you", "it", "that", "my", "this"],
+        "i miss": ["you", "my", "home"],
+        "i think": ["so", "it", "that", "i", "you"],
+        "i know": ["that", "you", "it", "what"],
+        "i was": ["hungry", "tired", "going", "scared", "sad", "happy"],
+        "i can't": ["find", "do", "breathe", "hear", "see", "wait", "sleep"],
+        "i'm not": ["hungry", "tired", "sure", "okay", "ready", "feeling"],
+        "not feeling": ["well", "good"],
+        "feel like": ["it", "playing", "eating", "sleeping"],
+        "my name": ["is"],
+        "nice to": ["meet you", "see you"],
+        "how was": ["your day", "school", "it", "work"],
+        "have a": ["good day", "nice day", "break", "snack", "question"],
+        "can we": ["go", "play", "eat", "talk", "watch", "have"],
+        "you want": ["to", "more", "some", "it", "this"],
+        "want some": ["water", "more", "food", "juice"],
+        "are you": ["okay", "ready", "coming", "sure", "hungry", "done", "here"],
+        "is that": ["my", "yours", "okay", "right"],
+        "where are": ["you", "we going", "my", "the"],
+        "when is": ["it", "lunch", "dinner", "my turn"],
+        "who is": ["that", "it", "there", "coming"],
+        "how much": ["is", "longer", "time"],
+        "how many": ["more"],
+        "my head": ["hurts"],
+        "my tummy": ["hurts"],
+        "my stomach": ["hurts"],
+        "it hurts": ["here", "a lot"],
+        "go home": ["now", "please"],
+        "turn on": ["the", "music", "the light", "the tv"],
+        "turn off": ["the", "the light", "the tv", "the music"],
+        "my turn": ["please", "now"],
+        "let me": ["go", "see", "help", "try", "think", "do it"],
+        "going to": ["the", "be", "go", "eat", "school"],
+        "time to": ["go", "eat", "sleep", "play"],
+        "time for": ["bed", "lunch", "dinner", "school", "a break"],
+        "ready to": ["go", "eat", "play"],
+        "hi": ["how are you", "mom", "dad", "friend"],
+        "hello": ["how are you", "my"],
+        "bye": ["see you later", "love you"],
+        "sorry": ["about that", "i"],
+        "okay": ["thank you", "good"],
+        "he is": ["my", "here", "nice", "funny", "sad", "happy"],
+        "she is": ["my", "here", "nice", "funny", "sad", "happy"],
+        "it was": ["fun", "good", "bad", "okay", "great"],
+        "does it": ["hurt", "work"],
+        "did you": ["see", "eat", "like", "have"],
     ]
+
+    /// The word type of every built-in word, so grammar works even for words the person
+    /// removed from their bank.
+    static let builtInKinds: [String: WordKind] = {
+        var kinds: [String: WordKind] = [:]
+        for word in WordBank.standard.categories.flatMap(\.words) {
+            let key = normalized(word.text)
+            if !key.isEmpty, kinds[key] == nil { kinds[key] = word.kind }
+        }
+        // Common words that might not be in the built-in bank.
+        for pronoun in ["i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them"] {
+            kinds[pronoun] = .pronoun
+        }
+        for verb in ["am", "is", "are", "was", "were", "be", "has", "does", "goes", "wants", "needs", "likes"] {
+            kinds[verb] = kinds[verb] ?? .verb
+        }
+        return kinds
+    }()
+
+    /// Words the predictor may suggest even when they aren't in the bank or learned.
+    private static let knownWords: Set<String> = {
+        var words = Set(patterns.values.flatMap { $0 })
+        words.formUnion(coreFrequency.keys)
+        words.formUnion(["good morning", "good afternoon", "good evening", "good night", "morning",
+                         "afternoon", "evening", "night", "breakfast", "lunch", "dinner", "snack", "bed"])
+        return words
+    }()
 
     /// After a word of one kind, how likely each kind of word is next.
     private static let nextKinds: [WordKind: [WordKind: Double]] = [

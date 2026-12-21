@@ -88,7 +88,11 @@ struct SettingsView: View {
                         }
                     }
                     Link(destination: Self.privacyPolicyURL) {
-                        Label("Privacy Policy", systemImage: "hand.raised")
+                        Label {
+                            Text("Privacy Policy")
+                        } icon: {
+                            PrivacyIcon()
+                        }
                     }
                     .accessibilityIdentifier("privacyPolicyLink")
                 } header: {
@@ -251,7 +255,7 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .settings:
             "Everything in Customize (size, buttons, typing, speech, and feel) goes back to its default. Your words are kept."
         case .predictions:
-            "The keyboard will forget the word patterns it learned from you. This takes effect the next time the keyboard opens."
+            "The keyboard will forget the words and sentences it learned from you. This takes effect the next time the keyboard opens."
         case .everything:
             "Your custom categories, words, phrases, settings, and learned predictions will all be removed."
         }

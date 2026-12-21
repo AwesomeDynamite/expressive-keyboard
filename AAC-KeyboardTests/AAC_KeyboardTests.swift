@@ -347,3 +347,65 @@ struct BuiltInWordBankTests {
         }
     }
 }
+
+@MainActor
+struct PredictionGrammarTests {
+    let bank = WordBank.standard
+
+    private func suggestions(_ predictor: WordPredictor, after text: String) -> [String] {
+        predictor.suggestions(for: text, in: bank).map { $0.text.lowercased() }
+    }
+
+    @Test func verbsAgreeWithTheSubject() {
+        let predictor = WordPredictor()
+        let afterShe = suggestions(predictor, after: "she ")
+        #expect(afterShe.contains("is"))
+        #expect(!afterShe.contains("are") && !afterShe.contains("am") && !afterShe.contains("want"))
+        #expect(suggestions(predictor, after: "they ").first == "are")
+        #expect(!suggestions(predictor, after: "I ").contains("is"))
+    }
+
+    @Test func madeVerbFormsKeepTheirPicture() throws {
+        let words = WordPredictor().suggestions(for: "he ", in: bank)
+        let wants = try #require(words.first { $0.text == "wants" })
+        let want = try #require(bank.categories.flatMap(\.words).first { $0.text.lowercased() == "want" })
+        #expect(wants.symbol == want.symbol)
+    }
+
+    @Test func plainVerbAfterTo() {
+        let result = suggestions(WordPredictor(), after: "I want to ")
+        #expect(result.allSatisfy { !$0.hasSuffix("s") || $0 == "use the bathroom" })
+    }
+
+    @Test func wordForms() {
+        #expect(PredictionGrammar.thirdPerson(of: "want") == "wants")
+        #expect(PredictionGrammar.thirdPerson(of: "go") == "goes")
+        #expect(PredictionGrammar.thirdPerson(of: "cry") == "cries")
+        #expect(PredictionGrammar.thirdPerson(of: "play") == "plays")
+        #expect(PredictionGrammar.thirdPerson(of: "have") == "has")
+        #expect(PredictionGrammar.startsWithVowelSound("apple"))
+        #expect(PredictionGrammar.startsWithVowelSound("hour"))
+        #expect(!PredictionGrammar.startsWithVowelSound("unicorn"))
+        #expect(!PredictionGrammar.startsWithVowelSound("dog"))
+    }
+
+    @Test func articleMatchesTheNextWord() {
+        let slot = PredictionGrammar.Slot.nounPhrase(article: "a")
+        let apple = PredictionGrammar.fit("apple", slot: slot, kind: .noun, isKnownVerb: { _ in false })
+        let banana = PredictionGrammar.fit("banana", slot: slot, kind: .noun, isKnownVerb: { _ in false })
+        #expect(apple < banana)
+    }
+
+    @Test func learnsWholeSentences() {
+        var predictor = WordPredictor()
+        predictor.learnSentence("I want to see grandma today")
+        #expect(suggestions(predictor, after: "I want to ").first == "see")
+        #expect(suggestions(predictor, after: "want to see ").first == "grandma")
+    }
+
+    @Test func skipsNumbersAndAddresses() {
+        var predictor = WordPredictor()
+        predictor.learnSentence("call me at 5551234 or bob@example.com")
+        #expect(!suggestions(predictor, after: "me at ").contains("5551234"))
+    }
+}

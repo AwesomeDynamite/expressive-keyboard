@@ -19,6 +19,13 @@ class KeyboardViewController: UIInputViewController {
     /// Words learned since the predictor was last saved. Saving every few words means little is
     /// lost if the system ends the keyboard without warning.
     private var unsavedLearnCount = 0
+    /// Contact names and text replacements from iOS, read on the device when the keyboard
+    /// loads and kept only in memory.
+    private var lexicon: [WordPredictor.LexiconEntry] = []
+    /// The text before the cursor last time it changed, to notice when a message is sent.
+    private var lastContext = ""
+    /// The Apple Intelligence request in flight, cancelled when the text changes.
+    private var rankTask: Task<Void, Never>?
     /// The taps felt on key presses (need Full Access, like all keyboard haptics).
     /// Like the system keyboard: a light tap for words, a fuller one for space and the
     /// other bottom keys, and a crisp one for delete.
@@ -44,7 +51,7 @@ class KeyboardViewController: UIInputViewController {
             insertSymbol: { [weak self] symbol in self?.insertSymbol(symbol) },
             insertSpace: { [weak self] in self?.textDocumentProxy.insertText(" ") },
             deleteWord: { [weak self] in self?.deleteWord() },
-            returnKey: { [weak self] in self?.textDocumentProxy.insertText("\n") },
+            returnKey: { [weak self] in self?.insertReturn() },
             speakText: { [weak self] in self?.speakTextBeforeCursor() },
             toggleSpeech: { [weak self] in self?.toggleSpeech() },
             nextKeyboard: { [weak self] in self?.advanceToNextInputMode() },
@@ -74,6 +81,15 @@ class KeyboardViewController: UIInputViewController {
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
+
+        // iOS's own keyboard vocabulary: contact names and text replacements.
+        Task { [weak self] in
+            guard let self else { return }
+            let entries = await requestSupplementaryLexicon().entries
+            lexicon = entries.map { WordPredictor.LexiconEntry(input: $0.userInput, text: $0.documentText) }
+            predictor.setLexicon(lexicon)
+            updateSuggestions()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -83,6 +99,8 @@ class KeyboardViewController: UIInputViewController {
         state.settings = SharedStorage.loadSettings()
         // Reload so a "reset predictions" request from the app takes effect.
         predictor = WordPredictor.load()
+        predictor.setLexicon(lexicon)
+        lastContext = textDocumentProxy.documentContextBeforeInput ?? ""
         state.hasFullAccess = hasFullAccess
         heightConstraint?.constant = state.settings.keyboardHeight
         updateSuggestions()
@@ -96,6 +114,12 @@ class KeyboardViewController: UIInputViewController {
     // The cursor moved or the text changed (including edits made outside the keyboard).
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // The field emptied: the message was most likely sent, so learn its last sentence.
+        let context = textDocumentProxy.documentContextBeforeInput ?? ""
+        if context.isEmpty, !lastContext.isEmpty, (textDocumentProxy.documentContextAfterInput ?? "").isEmpty {
+            learnSentence(endingAt: lastContext)
+        }
+        lastContext = context
         updateSuggestions()
     }
 
@@ -175,12 +199,77 @@ class KeyboardViewController: UIInputViewController {
             state.suggestions = []
             return
         }
-        state.suggestions = predictor.suggestions(for: textDocumentProxy.documentContextBeforeInput ?? "", in: state.bank)
+        let context = textDocumentProxy.documentContextBeforeInput ?? ""
+        state.suggestions = predictor.suggestions(for: context, in: state.bank)
+        rerankWithAppleIntelligence(context: context)
+    }
+
+    /// Lets Apple Intelligence reorder the next-word suggestions on the device. Only used if
+    /// it answers quickly and the text hasn't changed, so the bar never shifts under a finger.
+    private func rerankWithAppleIntelligence(context: String) {
+        rankTask?.cancel()
+        guard state.settings.useAppleIntelligence, PredictionRanker.isSupported,
+              WordPredictor.partialWord(in: context).isEmpty else { return }
+        let candidates = predictor.candidates(for: context, in: state.bank)
+        guard candidates.count > 1 else { return }
+        let sentence = WordPredictor.currentSentence(in: context)
+        let shown = state.suggestions
+        rankTask = Task { [weak self] in
+            guard let ranked = await PredictionRanker.rank(sentence: sentence, candidates: candidates.map(\.text)),
+                  !ranked.isEmpty, !Task.isCancelled, let self,
+                  (textDocumentProxy.documentContextBeforeInput ?? "") == context,
+                  state.suggestions == shown else { return }
+            let byText = Dictionary(candidates.map { ($0.text.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+            var words = ranked.compactMap { byText[$0.lowercased()] ?? predictor.word(forSuggestion: $0, in: state.bank) }
+            // Fill any empty places with the predictor's own picks.
+            for word in shown where words.count < shown.count && !words.contains(where: { $0.text.lowercased() == word.text.lowercased() }) {
+                words.append(word)
+            }
+            state.suggestions = Array(words.prefix(max(shown.count, 1)))
+        }
+    }
+
+    // MARK: - Learning sentences
+
+    /// Whether this field may be learned from. Passwords, codes, email and web addresses,
+    /// and numbers are never learned.
+    private var canLearnSentences: Bool {
+        let proxy = textDocumentProxy
+        if proxy.isSecureTextEntry == true { return false }
+        if let type = proxy.keyboardType,
+           [.URL, .emailAddress, .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad, .webSearch].contains(type) {
+            return false
+        }
+        if let contentType = proxy.textContentType, let content = contentType {
+            let privateTypes: Set<UITextContentType> = [
+                .password, .newPassword, .oneTimeCode, .username, .emailAddress, .telephoneNumber,
+                .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration, .URL,
+                .fullStreetAddress, .postalCode, .streetAddressLine1, .streetAddressLine2,
+            ]
+            if privateTypes.contains(content) { return false }
+        }
+        return true
+    }
+
+    /// Learns the last sentence in `text` (including dictated or pasted words).
+    private func learnSentence(endingAt text: String) {
+        guard canLearnSentences else { return }
+        predictor.learnSentence(WordPredictor.currentSentence(in: text))
+        predictor.save()
+        unsavedLearnCount = 0
+    }
+
+    private func insertReturn() {
+        learnSentence(endingAt: textDocumentProxy.documentContextBeforeInput ?? "")
+        textDocumentProxy.insertText("\n")
     }
 
     /// Inserts punctuation directly after the previous word (removing the trailing space).
     private func insertPunctuation(_ mark: String) {
         let proxy = textDocumentProxy
+        if [".", "?", "!"].contains(mark) {
+            learnSentence(endingAt: proxy.documentContextBeforeInput ?? "")
+        }
         if proxy.documentContextBeforeInput?.last == " " {
             proxy.deleteBackward()
         }
@@ -221,6 +310,8 @@ class KeyboardViewController: UIInputViewController {
         // If that was the word just tapped, it was probably a mis-tap: don't learn from it.
         let deletedWord = String(before.suffix(count)).trimmingCharacters(in: .whitespaces)
         predictor.forgetLastLearned(ifItWas: deletedWord)
+        // Clearing the text with delete isn't sending a message, so nothing is learned.
+        lastContext = proxy.documentContextBeforeInput ?? ""
         updateSuggestions()
     }
 

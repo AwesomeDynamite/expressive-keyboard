@@ -29,6 +29,12 @@ final class MainScreensUITests: XCTestCase {
         app.launchArguments = ["-resetForUITests"]
         app.launch()
 
+        // The privacy agreement comes first, with a link to the policy before Agree.
+        let agree = app.buttons["privacyAgree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 5), "The privacy agreement should show on first launch")
+        XCTAssertTrue(app.links["agreementPrivacyPolicyLink"].exists || app.buttons["agreementPrivacyPolicyLink"].exists)
+        agree.tap()
+
         let continueButton = app.buttons["onboardingContinue"]
         XCTAssertTrue(continueButton.waitForExistence(timeout: 5), "The setup guide should show on first launch")
         XCTAssertTrue(app.staticTexts["Welcome to Expressive Keyboard"].waitForExistence(timeout: 3))
@@ -54,12 +60,17 @@ final class MainScreensUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(revealSearchField())
         XCTAssertFalse(app.buttons["onboardingContinue"].exists)
+        XCTAssertFalse(app.buttons["privacyAgree"].exists)
     }
 
     @MainActor
     func testSetupGuideCanBeSkipped() throws {
         app.launchArguments = ["-resetForUITests"]
         app.launch()
+
+        let agree = app.buttons["privacyAgree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 5))
+        agree.tap()
 
         let skip = app.buttons["onboardingSkip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 5))

@@ -82,12 +82,18 @@ The Xcode project file is `AAC-Keyboard.xcodeproj` (JSON-format `project.xcproj`
   - Dynamic Type is capped at `.xxxLarge`, with the Large Content Viewer on keys.
   - Voice Control input labels are set on the bottom keys.
   - The selected chip uses `Color.selectedChip` (accent darkened 30%) so white text passes 4.5:1.
-- Settings › Other has a Privacy Policy link.
+- Settings › Other has a Privacy Policy link with the Apple-style `PrivacyIcon` (white `hand.raised.fill` on a blue rounded square).
+- **First launch:** `PrivacyAgreementView` (summary, policy link, Agree) shows before the setup guide, once. Stored in `@AppStorage("hasAgreedToPrivacyPolicy")`. `-skipOnboarding` also skips it.
+- **Prediction engine** (all on device):
+  - `WordPredictor`: n-grams learned from taps, plus `learnSentence` at `. ? !`, Return, or when the field empties (message sent). Skips password, email, URL, number and phone fields (`canLearnSentences` in `KeyboardViewController`) and non-word tokens.
+  - `PredictionGrammar`: rules for subject–verb agreement ("he wants", "I am"), plain verbs after to/can, nouns after a/the, a/an. Makes -s verb forms that keep the base word's picture.
+  - Knowledge: more built-in patterns, time-of-day greetings and meals, common words outside the bank, and iOS's supplementary lexicon (contact names, text replacements; memory only).
+  - `PredictionRanker`: optional Apple Intelligence (FoundationModels, iOS 26+) reorders the top 12 candidates. Applied only if it answers within 0.7 s and the text hasn't changed. `PredictionRanker.status` checks device support; Customize › Prediction Engine shows the toggle (`useAppleIntelligence`) and why it's unavailable. Devices without it use the built-in engine.
 
 ## Testing
 
 - **UI tests:**
-  - Launch arguments: `-resetForUITests` (fresh state) and `-skipOnboarding`.
+  - Launch arguments: `-resetForUITests` (fresh state, shows the privacy agreement then the guide) and `-skipOnboarding` (skips both).
   - Tests cover the setup guide, adding, editing, discarding edits, deleting, resetting, and Customize.
   - Run them on a **simulator**. The test targets have no signing team, so a physical device fails to build them.
 - **Unit tests** include pictogram search ranking and offline local search.
