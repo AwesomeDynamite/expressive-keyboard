@@ -178,6 +178,25 @@ struct CustomizeView: View {
             }
 
             Section {
+                Picker("Hold to Select", selection: $store.settings.holdDuration) {
+                    ForEach(KeyboardSettings.holdDurationChoices, id: \.self) { seconds in
+                        Text(Self.durationName(seconds)).tag(seconds)
+                    }
+                }
+                .accessibilityIdentifier("holdDurationPicker")
+                Picker("Ignore Repeated Taps", selection: $store.settings.ignoreRepeatDuration) {
+                    ForEach(KeyboardSettings.ignoreRepeatChoices, id: \.self) { seconds in
+                        Text(Self.durationName(seconds)).tag(seconds)
+                    }
+                }
+                .accessibilityIdentifier("ignoreRepeatPicker")
+            } header: {
+                Text("Touch")
+            } footer: {
+                Text("Hold to Select types a word only after you keep your finger on it this long, so brushing a button doesn't type it. Ignore Repeated Taps skips extra taps that come right after one, which helps with tremors.")
+            }
+
+            Section {
                 Toggle("Haptic Feedback", isOn: $store.settings.hapticFeedback)
             } header: {
                 Text("Feel")
@@ -185,6 +204,13 @@ struct CustomizeView: View {
                 Text("A light tap on every key press, like the system keyboard. Needs Allow Full Access.")
             }
         }
+    }
+
+    /// "Off", or a short duration like "0.5 sec", in the person's language.
+    private static func durationName(_ seconds: Double) -> String {
+        guard seconds > 0 else { return String(localized: "Off") }
+        return Measurement(value: seconds, unit: UnitDuration.seconds)
+            .formatted(.measurement(width: .abbreviated, usage: .asProvided))
     }
 
     private func voiceName(_ voice: AVSpeechSynthesisVoice) -> String {

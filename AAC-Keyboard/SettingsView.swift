@@ -10,6 +10,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    /// The privacy policy, hosted on GitHub Pages from PRIVACY.md.
+    static let privacyPolicyURL = URL(string: "https://awesomedynamite.github.io/expressive-keyboard/PRIVACY.html")!
+
     @Environment(WordBankStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -84,6 +87,10 @@ struct SettingsView: View {
                             Label("Report a Bug", systemImage: "ladybug")
                         }
                     }
+                    Link(destination: Self.privacyPolicyURL) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("privacyPolicyLink")
                 } header: {
                     Text("Other")
                 } footer: {

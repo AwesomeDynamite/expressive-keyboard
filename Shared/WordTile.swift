@@ -14,6 +14,10 @@ struct WordTile: View {
     var isSelected: Bool? = nil
     /// Whether VoiceOver also reads the word type (on in the app, off in the keyboard).
     var announcesKind = false
+    /// Whether the glass reacts to touches itself. The keyboard turns this off: interactive
+    /// glass responds anywhere in the tile's frame, even the part scrolled out of view behind
+    /// the bottom row, so pressing a key there lit up the tile too.
+    var isInteractive = true
 
     static let cornerRadius: CGFloat = 14
     private var cornerRadius: CGFloat { Self.cornerRadius }
@@ -24,9 +28,12 @@ struct WordTile: View {
     }
 
     private var glass: AdaptiveGlass {
-        settings.colorCoding
-            ? .regular.tint(word.kind.color.opacity(0.35)).interactive()
-            : .regular.interactive()
+        var glass = AdaptiveGlass.regular
+        if settings.colorCoding {
+            glass = glass.tint(word.kind.color.opacity(0.35))
+        }
+        glass.isInteractive = isInteractive
+        return glass
     }
 
     var body: some View {

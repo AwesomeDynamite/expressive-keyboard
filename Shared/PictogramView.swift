@@ -36,6 +36,12 @@ nonisolated enum Pictograms {
         }
     }
 
+    /// Whether an ID is the person's own photo rather than an ARASAAC pictogram.
+    /// Photos use negative IDs so they never clash with ARASAAC's and are never downloaded.
+    static func isPhoto(_ id: Int) -> Bool {
+        id < 0
+    }
+
     /// Whether the pictogram can be shown right now without the internet.
     static func isAvailable(_ id: Int) -> Bool {
         bundledIDs.contains(id) || cache.object(forKey: id as NSNumber) != nil || SharedStorage.hasSavedPictogram(id)
@@ -72,6 +78,17 @@ struct PictogramView: View {
 
     var body: some View {
         if let id = Pictograms.resolvedID(text: text, chosenID: pictogramID),
+           Pictograms.isPhoto(id),
+           let image = Pictograms.image(for: id) {
+            // The person's own photo fills a rounded square, without the pictograms' white card.
+            image
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: size * 0.18, style: .continuous))
+                .accessibilityHidden(true)
+        } else if let id = Pictograms.resolvedID(text: text, chosenID: pictogramID),
            let image = Pictograms.image(for: id) {
             image
                 .resizable()

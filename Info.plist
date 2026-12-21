@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- Shown when the person taps Take Photo in a word's Picture section. -->
+    <key>NSCameraUsageDescription</key>
+    <string>Take a photo of a person, place, or thing to use as a word's picture. Photos stay on this device.</string>
     <!-- iPhone orientation settings. All are listed so the unfolded iPhone Duo can rotate;
          AppDelegate holds regular iPhones (and the folded Duo's outer screen) in portrait. -->
     <key>UISupportedInterfaceOrientations</key>

@@ -245,3 +245,11 @@ extension Int {
         return "\(formatted()) \(noun)"
     }
 }
+
+extension Color {
+    /// The selected chip's tint: the accent color darkened enough that its white text has
+    /// at least 4.5:1 contrast (the plain accent blue is only about 3:1).
+    static var selectedChip: Color {
+        Color.accentColor.mix(with: .black, by: 0.3)
+    }
+}

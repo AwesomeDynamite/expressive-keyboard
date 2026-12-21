@@ -9,7 +9,7 @@ import AVFoundation
 /// User-adjustable options for how the keyboard looks and behaves.
 nonisolated struct KeyboardSettings: Codable, Equatable {
     enum TileSize: String, Codable, CaseIterable, Identifiable {
-        case small, medium, large, extraLarge
+        case small, medium, large, extraLarge, huge
 
         var id: String { rawValue }
 
@@ -19,6 +19,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
             case .medium: "M"
             case .large: "L"
             case .extraLarge: "XL"
+            case .huge: "XXL"
             }
         }
 
@@ -28,6 +29,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
             case .medium: "Medium"
             case .large: "Large"
             case .extraLarge: "Extra large"
+            case .huge: "Extra extra large"
             }
         }
 
@@ -38,6 +40,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
             case .medium: 72
             case .large: 96
             case .extraLarge: 124
+            case .huge: 160
             }
         }
 
@@ -47,6 +50,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
             case .medium: 64
             case .large: 82
             case .extraLarge: 104
+            case .huge: 136
             }
         }
 
@@ -59,6 +63,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
             case .medium: .caption2
             case .large: .footnote
             case .extraLarge: .subheadline
+            case .huge: .body
             }
         }
     }
@@ -81,6 +86,16 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
     var hapticFeedback = true
     /// Language of the built-in words and predictions. English is the only one so far.
     var language: AppLanguage = .english
+    /// Seconds a word must be held before it's typed, for people who brush keys by accident
+    /// (like Touch Accommodations' Hold Duration). 0 types on a normal tap.
+    var holdDuration: Double = 0
+    /// Seconds after a key press during which more presses are ignored, for people with
+    /// tremors (like Touch Accommodations' Ignore Repeat). 0 accepts every press.
+    var ignoreRepeatDuration: Double = 0
+
+    /// Choices offered for the two timing settings above, in seconds (0 is Off).
+    static let holdDurationChoices: [Double] = [0, 0.3, 0.5, 1, 1.5, 2]
+    static let ignoreRepeatChoices: [Double] = [0, 0.3, 0.5, 1, 2]
 
     init() {}
 
@@ -102,6 +117,8 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         hapticFeedback = try container.decodeIfPresent(Bool.self, forKey: .hapticFeedback) ?? defaults.hapticFeedback
         // An unknown language (e.g. from a newer version) falls back to the default.
         language = (try? container.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? defaults.language
+        holdDuration = try container.decodeIfPresent(Double.self, forKey: .holdDuration) ?? defaults.holdDuration
+        ignoreRepeatDuration = try container.decodeIfPresent(Double.self, forKey: .ignoreRepeatDuration) ?? defaults.ignoreRepeatDuration
     }
 }
 

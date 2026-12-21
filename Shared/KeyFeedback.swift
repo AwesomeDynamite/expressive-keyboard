@@ -56,7 +56,82 @@ extension View {
 struct KeyboardKeyButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            // A pressed key dims and shrinks slightly, so it's clear which one is down.
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.snappy(duration: 0.12), value: configuration.isPressed)
             .keyPressFeedback(isPressed: configuration.isPressed)
+    }
+}
+
+// MARK: - Motor access
+
+/// A key that types only after it's held for `duration` seconds (Customize › Touch ›
+/// Hold to Select). A fill rises from the bottom while it's held, so the person can see
+/// how long is left. Lifting early, or sliding away (for example to scroll), types nothing.
+struct HoldToSelectButtonStyle: PrimitiveButtonStyle {
+    var duration: Double
+    var cornerRadius: CGFloat = WordTile.cornerRadius
+
+    func makeBody(configuration: Configuration) -> some View {
+        HoldToSelectKey(configuration: configuration, duration: duration, cornerRadius: cornerRadius)
+    }
+}
+
+private struct HoldToSelectKey: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    let duration: Double
+    let cornerRadius: CGFloat
+
+    @State private var progress: CGFloat = 0
+    @State private var isPressing = false
+    @Environment(\.keyFeedback) private var feedback
+
+    var body: some View {
+        configuration.label
+            .overlay {
+                GeometryReader { proxy in
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.4))
+                        .frame(height: proxy.size.height * progress)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .clipShape(.rect(cornerRadius: cornerRadius))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .opacity(isPressing ? 0.85 : 1)
+            .onLongPressGesture(minimumDuration: duration, maximumDistance: 12) {
+                feedback.play(.standard)
+                configuration.trigger()
+            } onPressingChanged: { pressing in
+                isPressing = pressing
+                if pressing {
+                    progress = 0
+                    withAnimation(.linear(duration: duration)) { progress = 1 }
+                } else {
+                    withAnimation(.easeOut(duration: 0.15)) { progress = 0 }
+                }
+            }
+            // VoiceOver, Switch Control, and Voice Control activate the key straight away;
+            // they have their own ways of avoiding accidental presses.
+            .accessibilityAction { configuration.trigger() }
+    }
+}
+
+extension View {
+    /// The keyboard's style for word, suggestion, and symbol keys: hold-to-select when the
+    /// person turned it on, otherwise `fallback` (a normal tap).
+    @ViewBuilder
+    func keyboardKeyStyle<Fallback: ButtonStyle>(
+        holdDuration: Double,
+        cornerRadius: CGFloat = WordTile.cornerRadius,
+        fallback: Fallback
+    ) -> some View {
+        if holdDuration > 0 {
+            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius))
+        } else {
+            buttonStyle(fallback)
+        }
     }
 }

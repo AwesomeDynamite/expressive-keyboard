@@ -844,7 +844,7 @@ private struct CategorySwitcherBar: View {
             .padding(.vertical, 5)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .adaptiveGlass(
-                isSelected ? .regular.tint(.accentColor).interactive() : .regular.interactive(),
+                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
                 in: .capsule
             )
         }

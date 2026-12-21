@@ -26,6 +26,9 @@ final class KeyboardState {
     var selectedCategoryID: AACCategory.ID?
     /// Whether the 123 page (numbers and symbols) is showing in place of the word tiles.
     var isShowingSymbols = false
+    /// When the last key press was accepted, for Ignore Repeated Taps. Not shown anywhere,
+    /// so changing it doesn't redraw the keyboard.
+    @ObservationIgnored var lastAcceptedPress = Date.distantPast
 
     init(bank: WordBank, settings: KeyboardSettings, hasFullAccess: Bool = true) {
         self.bank = bank
@@ -101,12 +104,32 @@ struct AACKeyboardView: View {
         // The keyboard has no toolbars for content to scroll under, so the system's
         // Liquid Glass scroll edge blur only smears the category chips and tiles.
         .adaptiveScrollEdgeEffectHidden()
+        // Like the system keyboard, text grows only up to the largest standard size so the
+        // word grid keeps its room. At accessibility sizes, touching and holding a key shows
+        // it enlarged with the Large Content Viewer instead.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    // MARK: - Motor access
+
+    /// Wraps a key's action so presses that come too soon after the last one are ignored
+    /// (Customize › Touch › Ignore Repeated Taps). Helps people with tremors.
+    private func guarded(_ action: @escaping () -> Void) -> () -> Void {
+        { [state] in
+            let interval = state.settings.ignoreRepeatDuration
+            let now = Date()
+            if interval > 0, now.timeIntervalSince(state.lastAcceptedPress) < interval { return }
+            state.lastAcceptedPress = now
+            action()
+        }
     }
 
     // MARK: - Suggestion bar
 
+    /// Shown whenever predictions are on, even with nothing to suggest, so the word tiles
+    /// never jump up and down. People rely on muscle memory to find words in the same place.
     private var showsSuggestionBar: Bool {
-        state.settings.showPredictions && !state.suggestions.isEmpty
+        state.settings.showPredictions
     }
 
     /// Height of the suggestion bar: tall enough for a pictogram people can make out, and
@@ -118,14 +141,18 @@ struct AACKeyboardView: View {
     /// (or finishes a partly typed word).
     private var suggestionBar: some View {
         HStack(spacing: 0) {
+            if state.suggestions.isEmpty {
+                // Keeps the bar's height while there's nothing to suggest.
+                Color.clear
+                    .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
+                    .accessibilityHidden(true)
+            }
             ForEach(Array(state.suggestions.enumerated()), id: \.element.id) { index, word in
                 if index > 0 {
                     Divider()
                         .frame(height: 28)
                 }
-                Button {
-                    actions.insertSuggestion(word)
-                } label: {
+                Button(action: guarded { actions.insertSuggestion(word) }) {
                     // The emoji and word are centered together as one unit in the slot, sitting
                     // on the same text line with the same small gap in every slot.
                     HStack(spacing: 6) {
@@ -142,10 +169,11 @@ struct AACKeyboardView: View {
                     .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
                     .contentShape(.rect)
                 }
-                .buttonStyle(SuggestionButtonStyle())
+                .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 8, fallback: SuggestionButtonStyle())
                 .accessibilityLabel(word.text)
                 .accessibilityHint("Suggested word")
                 .accessibilityAddTraits(.isKeyboardKey)
+                .accessibilityShowsLargeContentViewer { Text(word.text) }
             }
         }
     }
@@ -189,12 +217,15 @@ struct AACKeyboardView: View {
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .adaptiveGlass(
-                isSelected ? .regular.tint(.accentColor).interactive() : .regular.interactive(),
+                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
                 in: .capsule
             )
         }
         .buttonStyle(KeyboardKeyButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Text("\(category.symbol) \(category.name)")
+        }
     }
 
     // MARK: - Symbols page
@@ -216,19 +247,19 @@ struct AACKeyboardView: View {
                                 spacing: spacing
                             ) {
                                 ForEach(group.symbols, id: \.self) { symbol in
-                                    Button {
-                                        actions.insertSymbol(symbol)
-                                    } label: {
+                                    Button(action: guarded { actions.insertSymbol(symbol) }) {
                                         Text(symbol)
                                             .font(.title3)
                                             .frame(maxWidth: .infinity, minHeight: 40)
-                                            .adaptiveGlass(.regular.interactive(), in: .rect(cornerRadius: 10))
+                                            // Not interactive glass, for the same reason as the word tiles.
+                                            .adaptiveGlass(.regular, in: .rect(cornerRadius: 10))
                                             .contentShape(.rect(cornerRadius: 10))
                                     }
-                                    .buttonStyle(KeyboardKeyButtonStyle())
+                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle())
                                     .accessibilityLabel(KeyboardSymbols.spokenName(for: symbol))
                                     // VoiceOver treats these like typing keys (touch typing works).
                                     .accessibilityAddTraits(.isKeyboardKey)
+                                    .accessibilityShowsLargeContentViewer { Text(symbol) }
                                 }
                             }
                             .padding(2)
@@ -261,13 +292,12 @@ struct AACKeyboardView: View {
                     AdaptiveGlassContainer(spacing: spacing) {
                         LazyVGrid(columns: columns, spacing: spacing) {
                             ForEach(category.words) { word in
-                                Button {
-                                    actions.insertWord(word)
-                                } label: {
-                                    WordTile(word: word, settings: state.settings)
+                                Button(action: guarded { actions.insertWord(word) }) {
+                                    WordTile(word: word, settings: state.settings, isInteractive: false)
                                 }
-                                .buttonStyle(KeyboardKeyButtonStyle())
+                                .keyboardKeyStyle(holdDuration: state.settings.holdDuration, fallback: KeyboardKeyButtonStyle())
                                 .accessibilityAddTraits(.isKeyboardKey)
+                                .accessibilityShowsLargeContentViewer { Text(word.text) }
                             }
                         }
                         .padding(2)
@@ -307,19 +337,20 @@ struct AACKeyboardView: View {
         CenteredSpaceBarLayout(spacing: spacing) {
             HStack(spacing: spacing) {
                 if state.showsGlobeKey {
-                    key("globe", label: "Next keyboard", action: actions.nextKeyboard)
+                    key("globe", label: "Next keyboard", spokenNames: ["Next keyboard", "Globe"], action: actions.nextKeyboard)
                 }
                 symbolsKey
                 if showsSpeechToggle {
                     key(
                         state.settings.speakWords ? "speaker.wave.2.fill" : "speaker.slash.fill",
                         label: state.settings.speakWords ? "Turn off speaking words" : "Turn on speaking words",
+                        spokenNames: [state.settings.speakWords ? "Turn off speaking words" : "Turn on speaking words", "Speaker"],
                         action: actions.toggleSpeech
                     )
                 }
             }
 
-            Button(action: actions.insertSpace) {
+            Button(action: guarded(actions.insertSpace)) {
                 Text("space")
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -328,15 +359,16 @@ struct AACKeyboardView: View {
             .buttonStyle(KeyButtonStyle())
             .accessibilityLabel("Space")
             .accessibilityAddTraits(.isKeyboardKey)
+            .accessibilityShowsLargeContentViewer { Text("space") }
 
             HStack(spacing: spacing) {
-                key("text.bubble.fill", label: "Speak sentence", action: actions.speakText)
+                key("text.bubble.fill", label: "Speak sentence", spokenNames: ["Speak sentence", "Speak"], action: actions.speakText)
                 // Holding delete keeps deleting, like the system keyboard.
-                key("delete.left", label: "Delete word", feedback: .delete, action: actions.deleteWord)
+                key("delete.left", label: "Delete word", spokenNames: ["Delete word", "Delete"], feedback: .delete, action: actions.deleteWord)
                     .buttonRepeatBehavior(.enabled)
                 key("return", label: "Return", action: actions.returnKey)
                 if state.showsDismissKey {
-                    key("keyboard.chevron.compact.down", label: "Hide keyboard", action: actions.dismissKeyboard)
+                    key("keyboard.chevron.compact.down", label: "Hide keyboard", spokenNames: ["Hide keyboard", "Hide"], action: actions.dismissKeyboard)
                 }
             }
         }
@@ -359,22 +391,32 @@ struct AACKeyboardView: View {
         }
         .buttonStyle(KeyButtonStyle())
         .accessibilityLabel(state.isShowingSymbols ? "Show words" : "Show numbers and symbols")
+        // Short names Voice Control users can say, besides the full label.
+        .accessibilityInputLabels(
+            state.isShowingSymbols
+                ? ["Show words", "ABC", "Words"]
+                : ["Show numbers and symbols", "123", "Numbers", "Symbols"]
+        )
         .accessibilityShowsLargeContentViewer()
     }
 
     private func key(
         _ systemImage: String,
         label: String,
+        /// Names Voice Control users can say to press the key, including shorter ones.
+        spokenNames: [String] = [],
         feedback: KeyFeedback.Kind = .space,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        // Delete repeats while held on purpose, so it isn't limited by Ignore Repeated Taps.
+        Button(action: feedback == .delete ? action : guarded(action)) {
             Image(systemName: systemImage)
                 .frame(minWidth: 22, maxWidth: .infinity, minHeight: Self.keyLabelHeight)
         }
         .buttonStyle(KeyButtonStyle(feedback: feedback))
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityInputLabels(spokenNames.isEmpty ? [label] : spokenNames)
         // With large accessibility text sizes, touching and holding a key shows its symbol
         // and name enlarged, as on the system keyboard.
         .accessibilityShowsLargeContentViewer {

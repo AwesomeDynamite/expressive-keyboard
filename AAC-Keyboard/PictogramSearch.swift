@@ -12,6 +12,7 @@
 
 import SwiftUI
 import UIKit
+import PhotosUI
 
 // MARK: - ARASAAC service
 
@@ -634,8 +635,8 @@ private struct ResultCell: View {
 
 // MARK: - Editor section
 
-/// The "Picture" section of the word and phrase editors: choose a pictogram, go back to
-/// the automatic one, or use an emoji instead.
+/// The "Picture" section of the word and phrase editors: choose a pictogram, use your own
+/// photo, go back to the automatic pictogram, or use an emoji instead.
 struct PictureSection: View {
     /// The word or phrase text, used for the automatic pictogram and to start the search.
     let text: String
@@ -643,6 +644,13 @@ struct PictureSection: View {
     @Binding var pictogramID: Int?
 
     @State private var showsPicker = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showsCamera = false
+    @State private var showsPhotoError = false
+
+    private var showsPhoto: Bool {
+        pictogramID.map(Pictograms.isPhoto) == true && showsPictogram
+    }
 
     private var trimmedText: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -673,6 +681,37 @@ struct PictureSection: View {
                 }
             }
 
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                Label(showsPhoto ? "Choose Another Photo…" : "Choose Photo…", systemImage: "photo")
+            }
+            .onChange(of: photoItem) { _, item in
+                guard let item else { return }
+                Task {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    usePhoto(data.flatMap(UIImage.init(data:)))
+                    photoItem = nil
+                }
+            }
+
+            if CameraPicker.isAvailable {
+                Button("Take Photo…", systemImage: "camera") {
+                    showsCamera = true
+                }
+                .fullScreenCover(isPresented: $showsCamera) {
+                    CameraPicker { image in
+                        usePhoto(image)
+                    }
+                    .ignoresSafeArea()
+                }
+            }
+
+            if showsPhoto {
+                // Red with an X, like other remove actions in iOS.
+                Button("Remove Photo", systemImage: "xmark", role: .destructive) {
+                    pictogramID = nil
+                }
+            }
+
             if showsPictogram {
                 Button("Use Emoji Instead", systemImage: "face.smiling") {
                     pictogramID = 0
@@ -693,8 +732,21 @@ struct PictureSection: View {
         } header: {
             Text("Picture")
         } footer: {
-            Text("Search thousands of pictograms (needs the internet). A pictogram you choose is saved on this device, so it works offline. The emoji shows when there's no pictogram.")
+            Text("Search thousands of pictograms (needs the internet), or use your own photo of a person, pet, or place. Pictures you choose are saved on this device, so they work offline. The emoji shows when there's no picture.")
         }
+        .alert("Couldn't Use Photo", isPresented: $showsPhotoError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Try choosing the photo again.")
+        }
+    }
+
+    private func usePhoto(_ image: UIImage?) {
+        guard let image, let id = try? WordPhotos.save(image) else {
+            showsPhotoError = true
+            return
+        }
+        pictogramID = id
     }
 }
 
