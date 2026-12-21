@@ -269,7 +269,7 @@ private struct AppleIntelligenceText: View {
             .accessibilityLabel(Text(text))
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) {
+                withAnimation(.linear(duration: 4.5).repeatForever(autoreverses: false)) {
                     phase = 1
                 }
             }
