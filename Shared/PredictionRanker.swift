@@ -25,6 +25,9 @@ enum PredictionRanker {
         case turnedOff
         /// Supported and turned on, but still downloading or getting ready.
         case notReady
+        /// The device supports Apple Intelligence, but it runs a version of iOS without
+        /// Apple Intelligence for apps (iOS 26 or later is needed).
+        case needsUpdate
 
         /// A short explanation for Customize.
         var explanation: String {
@@ -37,6 +40,8 @@ enum PredictionRanker {
                 "Turn on Apple Intelligence in the Settings app to use Prediction Intelligence. Until then, predictions use the standard engine."
             case .notReady:
                 "Apple Intelligence is getting ready on this device. Until then, predictions use the standard engine."
+            case .needsUpdate:
+                "Update to iOS 26 or later to use Apple Intelligence features."
             }
         }
     }
@@ -53,7 +58,44 @@ enum PredictionRanker {
             }
         }
         #endif
-        return .notSupported
+        return deviceSupportsAppleIntelligence ? .needsUpdate : .notSupported
+    }
+
+    /// Whether this iPhone or iPad's hardware supports Apple Intelligence, for iOS versions
+    /// that can't ask the system: iPhone 15 Pro and later, and iPads with an M-series chip
+    /// or A17 Pro.
+    private static var deviceSupportsAppleIntelligence: Bool {
+        let model = hardwareModel
+        func numbers(after prefix: String) -> (Int, Int)? {
+            guard model.hasPrefix(prefix) else { return nil }
+            let parts = model.dropFirst(prefix.count).split(separator: ",").compactMap { Int($0) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+        if let (major, minor) = numbers(after: "iPhone") {
+            // iPhone16,1 and 16,2 are the iPhone 15 Pro and Pro Max; every iPhone after supports it.
+            return major >= 17 || (major == 16 && minor <= 2)
+        }
+        if let (major, minor) = numbers(after: "iPad") {
+            switch major {
+            case 13: return (4...11).contains(minor) || (16...17).contains(minor) // M1 Pro and Air
+            case 14: return (3...6).contains(minor) || (8...11).contains(minor)   // M2 Pro and Air
+            case 15: return (3...6).contains(minor)                               // M3 Air (not the A16 iPad)
+            default: return major >= 16                                           // A17 Pro mini, M4 and later
+            }
+        }
+        return false
+    }
+
+    /// The hardware identifier, like "iPhone17,1" (on the simulator, the simulated device's).
+    private static var hardwareModel: String {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return simulated
+        }
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        return withUnsafeBytes(of: &systemInfo.machine) { buffer in
+            String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        }
     }
 
     /// Whether this device can use Apple Intelligence for predictions right now.

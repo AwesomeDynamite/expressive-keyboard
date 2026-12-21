@@ -94,11 +94,7 @@ struct SettingsView: View {
                         }
                     }
                     Link(destination: Self.privacyPolicyURL) {
-                        Label {
-                            Text("Privacy Policy")
-                        } icon: {
-                            PrivacyIcon()
-                        }
+                        Label("Privacy Policy", systemImage: "hand.raised")
                     }
                     .accessibilityIdentifier("privacyPolicyLink")
                 } header: {
@@ -174,48 +170,109 @@ private struct AppleIntelligenceSection: View {
 
     var body: some View {
         @Bindable var store = store
-        Section {
-            Toggle(isOn: $store.settings.useAppleIntelligence) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Prediction Intelligence")
-                        .font(.headline)
-                        .foregroundStyle(isAvailable ? AnyShapeStyle(LinearGradient.appleIntelligence) : AnyShapeStyle(.secondary))
-                    Text("Uses Apple Intelligence to understand the whole sentence and pick the most natural next words. The standard engine uses grammar rules and the words you've used, and works on every device.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+        switch status {
+        case .notSupported:
+            // No Apple Intelligence options at all, just a plain note.
+            Section {
+                LabeledContent("Apple Intelligence", value: "Unsupported")
+            } header: {
+                header
             }
-            .disabled(!isAvailable || !store.settings.showPredictions)
-            .accessibilityIdentifier("predictionIntelligenceToggle")
-        } header: {
-            Label("Apple Intelligence Features", systemImage: "sparkles")
-        } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                if isAvailable {
-                    Text("Runs on this device. Nothing is sent anywhere.")
-                } else {
-                    Text(status.explanation)
+        case .needsUpdate:
+            Section {
+                Text(status.explanation)
+            } header: {
+                header
+            }
+        case .available, .turnedOff, .notReady:
+            Section {
+                Toggle(isOn: $store.settings.useAppleIntelligence) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if isAvailable {
+                            AppleIntelligenceText("Prediction Intelligence")
+                                .font(.headline)
+                        } else {
+                            Text("Prediction Intelligence")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("Uses Apple Intelligence to understand the whole sentence and pick the most natural next words. The standard engine uses grammar rules and the words you've used, and works on every device.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Text("More Apple Intelligence features coming soon.")
+                .disabled(!isAvailable || !store.settings.showPredictions)
+                .accessibilityIdentifier("predictionIntelligenceToggle")
+            } header: {
+                header
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    if isAvailable {
+                        Text("Runs on this device. Nothing is sent anywhere.")
+                    } else {
+                        Text(status.explanation)
+                    }
+                    Text("More Apple Intelligence features coming soon.")
+                }
             }
         }
     }
+
+    private var header: some View {
+        Label("Apple Intelligence Features", systemImage: "sparkles")
+    }
 }
 
-private extension ShapeStyle where Self == LinearGradient {
-    /// The Apple Intelligence rainbow, darker in light mode and lighter in dark mode so the
-    /// text stays readable.
-    static var appleIntelligence: LinearGradient {
-        LinearGradient(
-            colors: [
-                Color(light: (0.85, 0.36, 0.05), dark: (1.0, 0.62, 0.35)),  // orange
-                Color(light: (0.84, 0.17, 0.45), dark: (1.0, 0.5, 0.72)),   // pink
-                Color(light: (0.55, 0.25, 0.85), dark: (0.76, 0.6, 1.0)),   // purple
-                Color(light: (0.15, 0.42, 0.9), dark: (0.45, 0.7, 1.0)),    // blue
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+/// Text in the Apple Intelligence style: Apple's orange, pink, purple, and blue, slowly
+/// shimmering across the letters. It stays still
+/// when Reduce Motion is on. The colors are darker in light mode and lighter in dark mode
+/// so the text stays readable.
+private struct AppleIntelligenceText: View {
+    let text: LocalizedStringKey
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: CGFloat = 0
+
+    init(_ text: LocalizedStringKey) {
+        self.text = text
+    }
+
+    /// Apple Intelligence's orange, pink, purple, and blue.
+    private static let classicColors: [Color] = [
+        Color(light: (0.85, 0.36, 0.05), dark: (1.0, 0.62, 0.35)),  // orange
+        Color(light: (0.84, 0.17, 0.45), dark: (1.0, 0.5, 0.72)),   // pink
+        Color(light: (0.55, 0.25, 0.85), dark: (0.76, 0.6, 1.0)),   // purple
+        Color(light: (0.15, 0.42, 0.9), dark: (0.45, 0.7, 1.0)),    // blue
+    ]
+
+    private static var colors: [Color] { classicColors }
+
+    var body: some View {
+        Text(text)
+            // The text keeps its layout; the colors are drawn over it and clipped to the letters.
+            .foregroundStyle(.clear)
+            .overlay {
+                GeometryReader { proxy in
+                    // Two copies of the colors side by side, slid one width to the left
+                    // and repeated, so the shimmer loops without a jump.
+                    LinearGradient(
+                        colors: Self.colors + Self.colors + [Self.colors[0]],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: proxy.size.width * 2)
+                    .offset(x: -proxy.size.width * phase)
+                }
+                .mask(Text(text))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(text))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) {
+                    phase = 1
+                }
+            }
     }
 }
 

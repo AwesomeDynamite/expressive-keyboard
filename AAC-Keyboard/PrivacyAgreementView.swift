@@ -12,12 +12,18 @@ struct PrivacyAgreementView: View {
     /// Called when the person taps Agree.
     var onAgree: () -> Void
 
+    /// The hand symbol's size, growing with the person's text size.
+    @ScaledMetric(relativeTo: .largeTitle) private var headerSymbolSize: CGFloat = 56
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 28) {
                     VStack(spacing: 12) {
-                        PrivacyIcon(size: 72)
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: headerSymbolSize))
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
                         Text("Your Privacy")
                             .font(.largeTitle.bold())
                             .multilineTextAlignment(.center)
@@ -89,25 +95,6 @@ struct PrivacyAgreementView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: 600)
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// Apple's privacy icon: a white raised hand on a blue rounded square, like Privacy &
-/// Security in the Settings app.
-struct PrivacyIcon: View {
-    @ScaledMetric private var scaledSize: CGFloat
-
-    init(size: CGFloat = 29) {
-        _scaledSize = ScaledMetric(wrappedValue: size, relativeTo: .body)
-    }
-
-    var body: some View {
-        Image(systemName: "hand.raised.fill")
-            .font(.system(size: scaledSize * 0.56, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: scaledSize, height: scaledSize)
-            .background(Color.blue.gradient, in: .rect(cornerRadius: scaledSize * 0.225, style: .continuous))
-            .accessibilityHidden(true)
     }
 }
 
