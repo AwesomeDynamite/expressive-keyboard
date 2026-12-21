@@ -91,7 +91,7 @@ nonisolated struct WordBank: Codable, Equatable {
     static let favoritesCategoryID = UUID(uuidString: "FA7E0000-0000-4000-8000-0000000057A2")!
 
     /// Bump when the built-in vocabulary or phrases grow so existing word banks pick them up.
-    static let currentBuiltInVersion = 5
+    static let currentBuiltInVersion = 6
 
     var categories: [AACCategory]
     /// Saved multi-word phrases that insert all at once, in the order they appear.
@@ -204,10 +204,19 @@ nonisolated struct WordBank: Codable, Equatable {
         }
         let standard = WordBank.standard
         // A word already anywhere in the bank isn't added again (some built-in words moved
-        // to new categories, like drinks from Food to Drinks).
+        // to new categories, like drinks from Food to Drinks), except words the built-in
+        // bank itself repeats in several categories (version 6), which are added to each
+        // of those categories that doesn't have them yet.
         var everyWord = Set(categories.flatMap(\.words).map { $0.text.lowercased() })
+        let repeated = Self.builtInRepeatedWords
         for builtIn in standard.categories {
-            let newWords = builtIn.words.filter { !everyWord.contains($0.text.lowercased()) }
+            let existingCategory = categories.first { $0.name.localizedCaseInsensitiveCompare(builtIn.name) == .orderedSame }
+            let inCategory = Set(existingCategory?.words.map { $0.text.lowercased() } ?? [])
+            let newWords = builtIn.words.filter { word in
+                let text = word.text.lowercased()
+                if inCategory.contains(text) { return false }
+                return !everyWord.contains(text) || repeated.contains(text)
+            }
             everyWord.formUnion(newWords.map { $0.text.lowercased() })
             if let index = categories.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(builtIn.name) == .orderedSame }) {
                 categories[index].words += newWords
@@ -225,6 +234,18 @@ nonisolated struct WordBank: Codable, Equatable {
         phrases += standard.phrases.filter { !existingPhrases.contains($0.text.lowercased()) }
         builtInVersion = Self.currentBuiltInVersion
     }
+
+    /// Words the built-in bank puts in more than one category, because they're needed (or
+    /// mean something else) in each, like "fish" in Food and Animals.
+    nonisolated static let builtInRepeatedWords: Set<String> = {
+        var counts: [String: Int] = [:]
+        for category in WordBank.standard.categories {
+            for text in Set(category.words.map { $0.text.lowercased() }) {
+                counts[text, default: 0] += 1
+            }
+        }
+        return Set(counts.filter { $0.value > 1 }.keys)
+    }()
 
     /// The words in version 4's built-in Numbers category.
     private static let version4NumberWords: Set<String> = Set((0...20).map(String.init))

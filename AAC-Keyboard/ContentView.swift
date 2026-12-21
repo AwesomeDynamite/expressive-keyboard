@@ -40,6 +40,15 @@ struct ContentView: View {
         .task {
             await store.restoreMissingPictograms()
         }
+        // On first launch, finds out whether this is a phone with a folding display
+        // (iPhone Duo), which starts with extra large buttons.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onAppear {
+                    store.applyFoldableDefaultsIfNeeded(isFoldable: proxy.hasFoldingDisplay)
+                }
+            }
+        }
         // First the privacy agreement (once), then the setup guide.
         .fullScreenCover(isPresented: Binding(
             get: { !hasAgreedToPrivacyPolicy || !hasCompletedOnboarding },

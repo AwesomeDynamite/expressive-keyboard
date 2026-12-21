@@ -3,7 +3,8 @@
 //  AAC-Keyboard
 //
 //  The step-by-step guide shown the first time the app opens: what the app does, how to
-//  add the keyboard, why Full Access helps, a field to try it, and a few tips.
+//  add the keyboard, why Full Access helps, a field to try it, the Apple Intelligence
+//  features (only on devices that support Apple Intelligence), and a few tips.
 //  It can be opened again from Settings › Keyboard Setup Guide.
 //
 
@@ -14,7 +15,7 @@ struct OnboardingView: View {
     var onFinish: () -> Void
 
     private enum Step: Int, CaseIterable, Hashable {
-        case welcome, addKeyboard, fullAccess, tryIt, tips
+        case welcome, addKeyboard, fullAccess, tryIt, intelligence, tips
     }
 
     /// The pages pushed after the welcome page, like any navigation stack, so the person
@@ -23,11 +24,20 @@ struct OnboardingView: View {
     @State private var testText = ""
     @FocusState private var isTestFieldFocused: Bool
     @Environment(\.openURL) private var openURL
+    @Environment(WordBankStore.self) private var store
+    /// Checked once, so the steps don't change while the guide is open.
+    @State private var aiStatus = PredictionRanker.status
     /// The page symbols' size, growing with the person's text size.
     @ScaledMetric(relativeTo: .largeTitle) private var headerSymbolSize: CGFloat = 56
 
     private var step: Step { path.last ?? .welcome }
-    private var isLastStep: Bool { step == Step.allCases.last }
+    /// The Apple Intelligence page shows only where Apple Intelligence can work.
+    private var steps: [Step] {
+        let showsIntelligence = [.available, .turnedOff, .notReady].contains(aiStatus)
+        return Step.allCases.filter { $0 != .intelligence || showsIntelligence }
+    }
+    private var stepIndex: Int { steps.firstIndex(of: step) ?? 0 }
+    private var isLastStep: Bool { step == steps.last }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -49,6 +59,7 @@ struct OnboardingView: View {
                 case .addKeyboard: addKeyboard
                 case .fullAccess: fullAccess
                 case .tryIt: tryIt
+                case .intelligence: intelligence
                 case .tips: tips
                 }
             }
@@ -60,7 +71,7 @@ struct OnboardingView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if step != Step.allCases.last {
+            if step != steps.last {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Skip") { onFinish() }
                         .accessibilityIdentifier("onboardingSkip")
@@ -148,6 +159,69 @@ struct OnboardingView: View {
         }
     }
 
+    private var intelligence: some View {
+        @Bindable var store = store
+        return VStack(spacing: 20) {
+            VStack(spacing: 10) {
+                GlowingSymbol(name: "sparkles", size: headerSymbolSize)
+                Text("On-Device AI")
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Powered by on-device models via Apple Intelligence")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 20) {
+                intelligenceToggle(
+                    "Prediction Intelligence",
+                    symbol: "text.word.spacing",
+                    text: "Picks the most natural next words by understanding your whole sentence.",
+                    isOn: $store.settings.useAppleIntelligence
+                )
+                intelligenceToggle(
+                    "Sentence Intelligence",
+                    symbol: "text.bubble",
+                    text: "Turns a few tapped words into complete, well-written sentences that use your own words.",
+                    isOn: $store.settings.useQuickWording
+                )
+                intelligenceToggle(
+                    "Phrase Playground",
+                    symbol: "sparkles.rectangle.stack",
+                    text: "Generate phrase ideas for any topic and keep the ones you like.",
+                    isOn: $store.settings.usePhrasePlayground
+                )
+            }
+            if aiStatus != .available {
+                Text(aiStatus.explanation)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Text("Some features are in beta. You can change them any time in Settings › On-Device AI.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    private func intelligenceToggle(_ title: LocalizedStringKey, symbol: String, text: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(alignment: .top, spacing: 14) {
+                GlowingSymbol(name: symbol, size: 24)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                    Text(text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var tips: some View {
         VStack(spacing: 20) {
             header(
@@ -231,7 +305,7 @@ struct OnboardingView: View {
             .controlSize(.large)
             .accessibilityIdentifier("onboardingContinue")
             // Tells VoiceOver where the person is, since there are no page dots.
-            .accessibilityHint("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+            .accessibilityHint("Step \(stepIndex + 1) of \(steps.count)")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -241,8 +315,9 @@ struct OnboardingView: View {
 
     private func move(by offset: Int) {
         isTestFieldFocused = false
-        if let next = Step(rawValue: step.rawValue + offset) {
-            path.append(next)
+        let index = stepIndex + offset
+        if steps.indices.contains(index) {
+            path.append(steps[index])
         }
     }
 }
@@ -293,4 +368,34 @@ struct FeatureRow: View {
 
 #Preview {
     OnboardingView {}
+        .environment(WordBankStore())
+}
+
+/// An SF Symbol in the On-Device AI colors with a soft glow behind it that slowly breathes
+/// (still with Reduce Motion).
+private struct GlowingSymbol: View {
+    let name: String
+    let size: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isBright = false
+
+    var body: some View {
+        let gradient = LinearGradient(colors: AppleIntelligenceText.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        Image(systemName: name)
+            .font(.system(size: size))
+            .foregroundStyle(gradient)
+            .background {
+                Image(systemName: name)
+                    .font(.system(size: size))
+                    .foregroundStyle(gradient)
+                    .blur(radius: size * 0.3)
+                    .opacity(isBright ? 0.9 : 0.5)
+            }
+            .accessibilityHidden(true)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { isBright = true }
+            }
+    }
 }

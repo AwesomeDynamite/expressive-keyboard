@@ -191,7 +191,7 @@ enum LocalPictogramIndex {
     }()
 
     /// Matches for a search: only pictograms with a keyword containing it, best first.
-    static func search(_ query: String, limit: Int = 60) -> [ARASAAC.Pictogram] {
+    static func search(_ query: String, limit: Int = 300) -> [ARASAAC.Pictogram] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return [] }
         return all

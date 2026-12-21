@@ -69,12 +69,18 @@ nonisolated enum SharedStorage {
 
     // MARK: Settings
 
-    static func loadSettings() -> KeyboardSettings {
+    /// The saved settings, or the defaults for `kind` if none were saved yet.
+    static func loadSettings(defaultsFor kind: KeyboardSettings.DeviceKind = .phone) -> KeyboardSettings {
         guard let data = defaults.data(forKey: settingsKey),
               let settings = try? JSONDecoder().decode(KeyboardSettings.self, from: data) else {
-            return KeyboardSettings()
+            return KeyboardSettings.defaults(for: kind)
         }
         return settings
+    }
+
+    /// Whether settings have been saved yet (false on first launch).
+    static var hasSavedSettings: Bool {
+        defaults.data(forKey: settingsKey) != nil
     }
 
     static func saveSettings(_ settings: KeyboardSettings) {
@@ -95,5 +101,30 @@ nonisolated enum SharedStorage {
     /// When the app last asked for learned predictions to be cleared (0 if never).
     static var predictionResetDate: TimeInterval {
         defaults.double(forKey: predictionResetKey)
+    }
+
+    // MARK: Apple Intelligence resets
+
+    private static let predictionIntelligenceResetKey = "predictionIntelligenceResetDate"
+    private static let sentenceIntelligenceResetKey = "sentenceIntelligenceResetDate"
+
+    /// Asks the keyboard to forget the next-word choices Prediction Intelligence remembered.
+    static func requestPredictionIntelligenceReset() {
+        defaults.set(Date.now.timeIntervalSince1970, forKey: predictionIntelligenceResetKey)
+    }
+
+    /// When the app last asked for Prediction Intelligence to be reset (0 if never).
+    static var predictionIntelligenceResetDate: TimeInterval {
+        defaults.double(forKey: predictionIntelligenceResetKey)
+    }
+
+    /// Asks the keyboard to forget the sentences Sentence Intelligence learns writing style from.
+    static func requestSentenceIntelligenceReset() {
+        defaults.set(Date.now.timeIntervalSince1970, forKey: sentenceIntelligenceResetKey)
+    }
+
+    /// When the app last asked for Sentence Intelligence to be reset (0 if never).
+    static var sentenceIntelligenceResetDate: TimeInterval {
+        defaults.double(forKey: sentenceIntelligenceResetKey)
     }
 }

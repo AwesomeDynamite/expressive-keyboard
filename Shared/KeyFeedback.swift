@@ -51,16 +51,67 @@ extension View {
     }
 }
 
-/// A plain button style (no highlight of its own) that plays key feedback on press.
-/// Used for keyboard buttons that draw their own look, like word tiles and category chips.
-struct KeyboardKeyButtonStyle: ButtonStyle {
+/// The keyboard's button style for word tiles, phrases, sentences, symbols, and category
+/// chips: plays key feedback on press, swells while held, and always gives a quick bounce
+/// when the key is used. (Inside a scroll view a fast tap never shows as "pressed", so the
+/// bounce is what makes every tap visibly move the glass.) With Reduce Motion the key only
+/// brightens and dims.
+struct KeyboardKeyButtonStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
+        KeyboardKeyBounce(configuration: configuration)
+    }
+}
+
+private struct KeyboardKeyBounce: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    /// Goes up by one with every use, starting the bounce.
+    @State private var uses = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // How much the key grows in its bounce (none with Reduce Motion).
+        let swell = reduceMotion ? 0.0 : 0.07
+        Button {
+            uses += 1
+            configuration.trigger()
+        } label: {
+            configuration.label
+        }
+        .buttonStyle(KeyboardKeyPressStyle())
+        .keyframeAnimator(initialValue: 0.0, trigger: uses) { content, pulse in
+            content
+                .scaleEffect(1 + swell * pulse)
+                .brightness(0.1 * pulse)
+        } keyframes: { _ in
+            CubicKeyframe(1, duration: 0.08)
+            SpringKeyframe(0, duration: 0.32, spring: .bouncy)
+        }
+    }
+}
+
+/// While a key is held down it swells and brightens like Liquid Glass, then springs back.
+/// (The tiles' glass isn't interactive itself; see `WordTile.isInteractive`.)
+private struct KeyboardKeyPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        KeyboardKeyPressEffect(configuration: configuration)
+    }
+}
+
+private struct KeyboardKeyPressEffect: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isPressed = configuration.isPressed
         configuration.label
-            // A pressed key dims and shrinks slightly, so it's clear which one is down.
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.snappy(duration: 0.12), value: configuration.isPressed)
-            .keyPressFeedback(isPressed: configuration.isPressed)
+            .scaleEffect(isPressed && !reduceMotion ? 1.06 : 1)
+            .brightness(isPressed ? 0.08 : 0)
+            .opacity(isPressed && reduceMotion ? 0.75 : 1)
+            .animation(
+                reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: isPressed ? 0.8 : 0.5),
+                value: isPressed
+            )
+            .keyPressFeedback(isPressed: isPressed)
     }
 }
 
@@ -85,9 +136,13 @@ private struct HoldToSelectKey: View {
 
     @State private var progress: CGFloat = 0
     @State private var isPressing = false
+    /// Goes up by one with every use, so the key bounces like a tapped one.
+    @State private var uses = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.keyFeedback) private var feedback
 
     var body: some View {
+        let swell = reduceMotion ? 0.0 : 0.07
         configuration.label
             .overlay {
                 GeometryReader { proxy in
@@ -101,8 +156,17 @@ private struct HoldToSelectKey: View {
                 .accessibilityHidden(true)
             }
             .opacity(isPressing ? 0.85 : 1)
+            .keyframeAnimator(initialValue: 0.0, trigger: uses) { content, pulse in
+                content
+                    .scaleEffect(1 + swell * pulse)
+                    .brightness(0.1 * pulse)
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.08)
+                SpringKeyframe(0, duration: 0.32, spring: .bouncy)
+            }
             .onLongPressGesture(minimumDuration: duration, maximumDistance: 12) {
                 feedback.play(.standard)
+                uses += 1
                 configuration.trigger()
             } onPressingChanged: { pressing in
                 isPressing = pressing
@@ -124,6 +188,20 @@ extension View {
     /// person turned it on, otherwise `fallback` (a normal tap).
     @ViewBuilder
     func keyboardKeyStyle<Fallback: ButtonStyle>(
+        holdDuration: Double,
+        cornerRadius: CGFloat = WordTile.cornerRadius,
+        fallback: Fallback
+    ) -> some View {
+        if holdDuration > 0 {
+            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius))
+        } else {
+            buttonStyle(fallback)
+        }
+    }
+
+    /// The same, for keys whose normal style is a primitive one (like `KeyboardKeyButtonStyle`).
+    @ViewBuilder
+    func keyboardKeyStyle<Fallback: PrimitiveButtonStyle>(
         holdDuration: Double,
         cornerRadius: CGFloat = WordTile.cornerRadius,
         fallback: Fallback

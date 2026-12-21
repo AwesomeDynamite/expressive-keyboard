@@ -1019,6 +1019,7 @@ struct PhrasesDetailView: View {
 
     @Environment(WordBankStore.self) private var store
     @State private var phraseEditor: PhraseEditorRequest?
+    @State private var isShowingPlayground = false
     @State private var isReordering = false
     /// Phrases picked while editing, to delete together.
     @State private var selection: Set<AACWord.ID> = []
@@ -1034,10 +1035,11 @@ struct PhrasesDetailView: View {
                 } description: {
                     Text("Save phrases you say often so you can say them with one tap. Phrases appear first on the keyboard.")
                 } actions: {
-                    Button("New Phrase", systemImage: "plus") {
-                        phraseEditor = PhraseEditorRequest(target: .new)
-                    }
-                    .adaptiveGlassButtonStyle(prominent: true)
+                    NewPhraseButton(
+                        onCreate: { phraseEditor = PhraseEditorRequest(target: .new) },
+                        onPlayground: { isShowingPlayground = true },
+                        isProminent: true
+                    )
                 }
             } else {
                 WordGrid(words: phrases, widthScale: 2, selectedIDs: isEditing ? selection : nil) { phrase in
@@ -1068,9 +1070,10 @@ struct PhrasesDetailView: View {
         .toolbar {
             if isEditing {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Phrase", systemImage: "plus") {
-                        phraseEditor = PhraseEditorRequest(target: .new)
-                    }
+                    NewPhraseButton(
+                        onCreate: { phraseEditor = PhraseEditorRequest(target: .new) },
+                        onPlayground: { isShowingPlayground = true }
+                    )
                 }
                 if showsEditButton {
                     AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
@@ -1114,9 +1117,10 @@ struct PhrasesDetailView: View {
                 }
                 AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Phrase", systemImage: "plus") {
-                        phraseEditor = PhraseEditorRequest(target: .new)
-                    }
+                    NewPhraseButton(
+                        onCreate: { phraseEditor = PhraseEditorRequest(target: .new) },
+                        onPlayground: { isShowingPlayground = true }
+                    )
                 }
             }
         }
@@ -1127,6 +1131,9 @@ struct PhrasesDetailView: View {
         }
         .sheet(isPresented: $isReordering) {
             ReorderPhrasesView()
+        }
+        .fullScreenCover(isPresented: $isShowingPlayground) {
+            PhrasePlaygroundView()
         }
     }
 }

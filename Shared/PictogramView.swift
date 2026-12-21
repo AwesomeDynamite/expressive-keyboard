@@ -13,7 +13,7 @@ import UIKit
 /// either bundled with the app or were saved to the shared container when they were chosen.
 nonisolated enum Pictograms {
     /// Every pictogram ID that ships in the asset catalog.
-    static let bundledIDs = Set(BuiltInPictograms.ids.values)
+    static let bundledIDs = BuiltInPictograms.allIDs
 
     /// Pictograms loaded from the shared container, kept so scrolling doesn't re-read files.
     /// (NSCache is thread-safe.)
@@ -45,6 +45,11 @@ nonisolated enum Pictograms {
     /// Whether the pictogram can be shown right now without the internet.
     static func isAvailable(_ id: Int) -> Bool {
         bundledIDs.contains(id) || cache.object(forKey: id as NSNumber) != nil || SharedStorage.hasSavedPictogram(id)
+    }
+
+    /// Keeps a pictogram in memory only (it's gone when the keyboard or app closes).
+    static func keepTemporarily(_ image: UIImage, for id: Int) {
+        cache.setObject(image, forKey: id as NSNumber)
     }
 
     /// The image for an available pictogram.
@@ -130,5 +135,26 @@ nonisolated extension AACWord {
     /// Whether this word has a picture to show (a pictogram or an emoji).
     var hasPicture: Bool {
         resolvedPictogramID != nil || !symbol.isEmpty
+    }
+}
+
+/// ARASAAC pictures for the keyboard's Phrase Intelligence tiles that aren't bundled with the
+/// app. They're downloaded from ARASAAC only while those tiles are on screen, kept in memory,
+/// and never saved, so they're gone when the keyboard closes.
+nonisolated enum QuickPictures {
+    /// No disk cache, cookies, or stored data.
+    private static let session = URLSession(configuration: .ephemeral)
+
+    /// Makes pictogram `id` available to show; returns whether it is.
+    static func load(_ id: Int) async -> Bool {
+        if Pictograms.isAvailable(id) { return true }
+        guard let url = URL(string: "https://static.arasaac.org/pictograms/\(id)/\(id)_300.png"),
+              let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data) else { return false }
+        // Tiles are small; a smaller copy keeps the keyboard's memory use low.
+        let small = await image.byPreparingThumbnail(ofSize: CGSize(width: 150, height: 150)) ?? image
+        Pictograms.keepTemporarily(small, for: id)
+        return true
     }
 }

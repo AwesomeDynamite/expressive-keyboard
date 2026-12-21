@@ -33,7 +33,7 @@ enum PredictionRanker {
         var explanation: String {
             switch self {
             case .available:
-                "Apple Intelligence picks the most natural next words, right on this device."
+                "On-Device AI picks the most natural next words, right on this device."
             case .notSupported:
                 "Prediction Intelligence isn't available because this device doesn't support Apple Intelligence. Predictions use the standard engine."
             case .turnedOff:
@@ -41,13 +41,19 @@ enum PredictionRanker {
             case .notReady:
                 "Apple Intelligence is getting ready on this device. Until then, predictions use the standard engine."
             case .needsUpdate:
-                "Update to iOS 26 or later to use Apple Intelligence features."
+                "Update to iOS 26 or later to use On-Device AI features."
             }
         }
     }
 
     /// Checks whether this device supports Apple Intelligence and whether it's ready.
     static var status: Status {
+        // An iPhone or iPad without Apple Intelligence hardware is never offered the features,
+        // even if the system answers otherwise (the simulator, for example, reports the Mac's
+        // model as available for every simulated device).
+        if isKnownIPhoneOrIPad, !deviceSupportsAppleIntelligence {
+            return .notSupported
+        }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
@@ -86,6 +92,11 @@ enum PredictionRanker {
         return false
     }
 
+    /// Whether the hardware identifier is an iPhone's or iPad's (not a Mac running the app).
+    private static var isKnownIPhoneOrIPad: Bool {
+        hardwareModel.hasPrefix("iPhone") || hardwareModel.hasPrefix("iPad")
+    }
+
     /// The hardware identifier, like "iPhone17,1" (on the simulator, the simulated device's).
     private static var hardwareModel: String {
         if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
@@ -101,13 +112,29 @@ enum PredictionRanker {
     /// Whether this device can use Apple Intelligence for predictions right now.
     static var isSupported: Bool { status == .available }
 
+    /// Loads the model and its instructions ahead of time, so the next ranking answers
+    /// quickly (and so within the time limit far more often). Call it when typing starts.
+    @MainActor
+    static func prepare() {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            ModelRanker.prepare()
+        }
+        #endif
+    }
+
     /// The best next words for `sentence`, chosen from `candidates` (best first), or `nil`
-    /// if Apple Intelligence isn't available or doesn't answer in time.
-    static func rank(sentence: String, candidates: [String], timeout: Duration = .milliseconds(700)) async -> [String]? {
+    /// if Apple Intelligence isn't available or doesn't answer in time. `earlier` is the
+    /// text before this sentence, so the words fit the conversation.
+    @MainActor
+    static func rank(sentence: String, earlier: String = "", candidates: [String], timeout: Duration = .milliseconds(1200)) async -> [String]? {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable, !candidates.isEmpty {
+            let session = ModelRanker.takeSession()
+            let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200))
+            defer { ModelRanker.prepare() }
             return await withTaskGroup(of: [String]?.self) { group in
-                group.addTask { try? await ModelRanker.rank(sentence: sentence, candidates: candidates) }
+                group.addTask { try? await ModelRanker.rank(sentence: sentence, earlier: earlier, candidates: candidates, session: session) }
                 group.addTask {
                     try? await Task.sleep(for: timeout)
                     return nil
@@ -127,7 +154,7 @@ enum PredictionRanker {
 @available(iOS 26.0, *)
 @Generable
 private struct NextWords {
-    @Guide(description: "The words most likely to come next in the sentence, most likely first. Each is one entry copied exactly from the list of choices.", .maximumCount(5))
+    @Guide(description: "The choices that most likely come next, most likely first. Each is one entry copied exactly from the list of choices. Only choices that make the sentence grammatical and meaningful.", .maximumCount(5))
     var words: [String]
 }
 
@@ -136,18 +163,48 @@ private enum ModelRanker {
     static let instructions = """
         You help a person who communicates with an AAC keyboard choose their next word. \
         Given the start of a sentence and a list of choices, pick the choices that most \
-        naturally and grammatically come next in everyday spoken English. Only pick from the \
-        choices. Never add anything else.
+        naturally and grammatically come next in everyday spoken English.
+
+        Rules:
+        - Only pick from the choices, copied exactly. Never add anything else.
+        - The sentence plus the choice must be correct English (right verb form, right \
+        article, no repeated word).
+        - Prefer what a person would most often say next in daily life.
+        - Use the earlier text, if any, to understand what they're talking about.
+
+        Examples:
+        Sentence so far: "I want to" / Choices: go, eat, the, play, happy, is → go, eat, play
+        Sentence so far: "Can I have" / Choices: a, some, water, go, is, more → some, a, more, water
+        Sentence so far: "(new sentence)" / Choices: I, the, can, want, yes, hello → I, can, yes, hello
         """
 
-    static func rank(sentence: String, candidates: [String]) async throws -> [String] {
+    /// A session made ahead of time with its instructions already processed.
+    @MainActor private static var readySession: LanguageModelSession?
+
+    /// Makes and warms up the session the next ranking will use.
+    @MainActor static func prepare() {
+        guard readySession == nil else { return }
         let session = LanguageModelSession(instructions: instructions)
-        let prompt = """
+        session.prewarm(promptPrefix: Prompt("Sentence so far:"))
+        readySession = session
+    }
+
+    /// The warmed-up session (each is used once), or a new one.
+    @MainActor static func takeSession() -> LanguageModelSession {
+        defer { readySession = nil }
+        return readySession ?? LanguageModelSession(instructions: instructions)
+    }
+
+    static func rank(sentence: String, earlier: String, candidates: [String], session: LanguageModelSession) async throws -> [String] {
+        var prompt = """
             Sentence so far: "\(sentence.isEmpty ? "(new sentence)" : sentence)"
             Choices: \(candidates.joined(separator: ", "))
             """
+        if !earlier.isEmpty {
+            prompt += "\nEarlier text, for context only: \(earlier)"
+        }
         let response = try await session.respond(
-            to: prompt,
+            to: Prompt(prompt),
             generating: NextWords.self,
             options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60)
         )

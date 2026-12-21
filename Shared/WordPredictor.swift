@@ -46,6 +46,10 @@ nonisolated struct WordPredictor {
     /// keyboard asks iOS for them each time it opens.
     private var lexicon: [LexiconEntry] = []
     private var names: Set<String> = []
+    /// The person's last few finished sentences, as they wrote them. Sentence Intelligence
+    /// uses them as examples of how this person talks. Stored on the device only.
+    private(set) var recentSentences: [String] = []
+    private static let recentSentenceLimit = 15
 
     /// A word iOS knows for this person: a contact's name, or a text replacement
     /// ("omw" → "On my way!").
@@ -65,10 +69,13 @@ nonisolated struct WordPredictor {
     // MARK: - Persistence
 
     private static let storageKey = "predictionModel.v2"
+    private static let recentSentencesKey = "recentSentences"
     /// Where the first version stored simple word-pair counts; imported once, then removed.
     private static let legacyStorageKey = "learnedWordPairs"
     /// The most recent app-requested reset this keyboard has already applied.
     private static let handledResetKey = "handledPredictionResetDate"
+    /// The most recent Sentence Intelligence reset this keyboard has already applied.
+    private static let handledSentenceResetKey = "handledSentenceIntelligenceResetDate"
 
     /// Learned data lives in the keyboard's own container (not the App Group),
     /// so it's saved even when Full Access is off.
@@ -80,12 +87,22 @@ nonisolated struct WordPredictor {
         if resetDate > defaults.double(forKey: handledResetKey) {
             defaults.removeObject(forKey: storageKey)
             defaults.removeObject(forKey: legacyStorageKey)
+            defaults.removeObject(forKey: recentSentencesKey)
             defaults.set(resetDate, forKey: handledResetKey)
         }
+        // Resetting Sentence Intelligence forgets only the sentences it learns style from.
+        let sentenceResetDate = SharedStorage.sentenceIntelligenceResetDate
+        if sentenceResetDate > defaults.double(forKey: handledSentenceResetKey) {
+            defaults.removeObject(forKey: recentSentencesKey)
+            defaults.set(sentenceResetDate, forKey: handledSentenceResetKey)
+        }
 
+        let recent = defaults.stringArray(forKey: recentSentencesKey) ?? []
         if let data = defaults.data(forKey: storageKey),
            let model = try? JSONDecoder().decode(Model.self, from: data) {
-            return WordPredictor(model: model)
+            var predictor = WordPredictor(model: model)
+            predictor.recentSentences = recent
+            return predictor
         }
 
         // Bring over word pairs learned by the earlier version of the predictor.
@@ -103,6 +120,7 @@ nonisolated struct WordPredictor {
         pruned.prune()
         guard let data = try? JSONEncoder().encode(pruned) else { return }
         UserDefaults.standard.set(data, forKey: Self.storageKey)
+        UserDefaults.standard.set(recentSentences, forKey: Self.recentSentencesKey)
     }
 
     private mutating func importLegacy(_ legacy: [String: [String: Int]]) {
@@ -143,6 +161,13 @@ nonisolated struct WordPredictor {
         let key = words.joined(separator: " ")
         guard !words.isEmpty, words.count <= 40, key != lastLearnedSentence else { return }
         lastLearnedSentence = key
+        // Keep the sentence as written, as an example of this person's way of talking.
+        let written = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.count >= 2, written.count <= 160 {
+            recentSentences.removeAll { $0.lowercased() == written.lowercased() }
+            recentSentences.append(written)
+            recentSentences = Array(recentSentences.suffix(Self.recentSentenceLimit))
+        }
         for index in words.indices where !learnedPositions.contains(index) && Self.isLearnableWord(words[index]) {
             record(words[index], afterTokens: Array(words[..<index]))
         }
@@ -239,7 +264,7 @@ nonisolated struct WordPredictor {
               unit.allSatisfy({ $0.isLetter || $0 == "'" || $0 == " " || $0 == "-" }) else { return nil }
         let index = Self.wordIndex(for: bank)
         if let word = index[unit] { return word }
-        return AACWord(text: Self.displayText(for: unit), symbol: "", kind: Self.builtInKinds[unit] ?? .misc)
+        return Self.pictured(Self.displayText(for: unit), kind: Self.builtInKinds[unit] ?? .misc)
     }
 
     /// Every next-word candidate, best first: saved-phrase endings, then everything scored.
@@ -385,7 +410,7 @@ nonisolated struct WordPredictor {
 
     /// A word form ("wants") shown with its base word's picture ("want").
     private static func derivedWord(_ text: String, from base: AACWord?, kind: WordKind) -> AACWord {
-        guard let base else { return AACWord(text: text, symbol: "", kind: kind) }
+        guard let base else { return pictured(text, kind: kind) }
         return AACWord(text: text, symbol: base.symbol, kind: base.kind, pictogramID: base.resolvedPictogramID ?? base.pictogramID)
     }
 
@@ -521,7 +546,16 @@ nonisolated struct WordPredictor {
         // built-in pictogram when there is one).
         guard model.vocabulary.contains(unit) || Self.knownWords.contains(unit) else { return nil }
         let text = partial.isEmpty ? Self.displayText(for: unit) : Self.matchCase(unit, to: partial)
-        return AACWord(text: text, symbol: "", kind: Self.builtInKinds[unit] ?? .misc)
+        return Self.pictured(text, kind: Self.builtInKinds[unit] ?? .misc)
+    }
+
+    /// A word that isn't in the bank, with the best picture for it: a bundled ARASAAC
+    /// pictogram (of the word itself or its base form), or else an emoji.
+    static func pictured(_ text: String, kind: WordKind) -> AACWord {
+        if let id = BuiltInPictograms.suggestionID(for: text) {
+            return AACWord(text: text, symbol: "", kind: kind, pictogramID: id)
+        }
+        return AACWord(text: text, symbol: BuiltInPictograms.suggestionEmoji(for: text), kind: kind)
     }
 
     private static func ranked(_ scores: [String: Double]) -> [String] {
@@ -928,7 +962,7 @@ nonisolated extension WordPredictor {
     }()
 
     /// Words the predictor may suggest even when they aren't in the bank or learned.
-    private static let knownWords: Set<String> = {
+    static let knownWords: Set<String> = {
         var words = Set(patterns.values.flatMap { $0 })
         words.formUnion(coreFrequency.keys)
         words.formUnion(["good morning", "good afternoon", "good evening", "good night", "morning",

@@ -52,6 +52,7 @@ struct WordEditorView: View {
     @State private var destinationCategoryID: AACCategory.ID?
     @State private var hasLoaded = false
     @State private var isConfirmingDelete = false
+    @State private var isShowingPlayground = false
     /// What the fields held when the editor opened, to tell whether anything changed.
     @State private var initialState: [AnyHashable] = []
 
@@ -104,6 +105,23 @@ struct WordEditorView: View {
                 }
 
                 PictureSection(text: text, symbol: $symbol, pictogramID: $pictogramID)
+
+                if !isEditing, !trimmedText.isEmpty, PhrasePlaygroundView.isAvailable(in: store) {
+                    Section {
+                        Button {
+                            isShowingPlayground = true
+                        } label: {
+                            Label {
+                                AppleIntelligenceText("Phrase Playground")
+                            } icon: {
+                                Image(systemName: "sparkles")
+                            }
+                        }
+                        .accessibilityIdentifier("wordPhrasePlayground")
+                    } footer: {
+                        Text("Make phrases with “\(trimmedText)” using On-Device AI.")
+                    }
+                }
 
                 Section {
                     Toggle(isOn: $isFavorite) {
@@ -162,6 +180,9 @@ struct WordEditorView: View {
                 }
             }
             .navigationTitle(isEditing ? "Edit Word" : "New Word")
+            .fullScreenCover(isPresented: $isShowingPlayground) {
+                PhrasePlaygroundView(initialPrompt: trimmedText)
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

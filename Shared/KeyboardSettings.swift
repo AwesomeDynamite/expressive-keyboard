@@ -68,9 +68,40 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         }
     }
 
-    static let heightRange: ClosedRange<Double> = 240...480
+    /// The kind of device, for the size defaults.
+    enum DeviceKind {
+        case phone
+        /// A phone with a folding display, like iPhone Duo.
+        case foldable
+        case pad
+    }
 
-    var keyboardHeight: Double = 320
+    static let heightRange: ClosedRange<Double> = 240...480
+    /// iPad can make the keyboard much taller, nearly filling the screen. (The keyboard
+    /// keeps it a little shorter than the screen, so the text being typed stays visible.)
+    static let padHeightRange: ClosedRange<Double> = 240...1000
+
+    static func heightRange(for kind: DeviceKind) -> ClosedRange<Double> {
+        kind == .pad ? padHeightRange : heightRange
+    }
+
+    /// The defaults for a device: extra large buttons on iPad and iPhone Duo, and on iPad a
+    /// 480 pt keyboard.
+    static func defaults(for kind: DeviceKind) -> KeyboardSettings {
+        var settings = KeyboardSettings()
+        switch kind {
+        case .phone:
+            break
+        case .foldable:
+            settings.tileSize = .extraLarge
+        case .pad:
+            settings.tileSize = .extraLarge
+            settings.keyboardHeight = 480
+        }
+        return settings
+    }
+
+    var keyboardHeight: Double = 360
     var tileSize: TileSize = .large
     var showSymbols = true
     var showLabels = true
@@ -80,6 +111,12 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
     var showPredictions = true
     /// Let Apple Intelligence (on the device, iOS 26 or later) pick the best predictions.
     var useAppleIntelligence = true
+    /// Sentence Intelligence: offer full sentences for the words tapped so far.
+    var useQuickWording = true
+    /// Phrase Playground: offer phrase ideas when adding a word or phrase in the app.
+    var usePhrasePlayground = true
+    /// Make the keyboard's sparkle button glow when Apple Intelligence has a suggestion ready.
+    var showsIntelligenceGlow = true
     var speakWords = true
     var speechRate: Double = Double(AVSpeechUtteranceDefaultSpeechRate)
     /// Identifier of the chosen `AVSpeechSynthesisVoice`, or `nil` for the system default.
@@ -114,6 +151,9 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         autoCapitalize = try container.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? defaults.autoCapitalize
         showPredictions = try container.decodeIfPresent(Bool.self, forKey: .showPredictions) ?? defaults.showPredictions
         useAppleIntelligence = try container.decodeIfPresent(Bool.self, forKey: .useAppleIntelligence) ?? defaults.useAppleIntelligence
+        useQuickWording = try container.decodeIfPresent(Bool.self, forKey: .useQuickWording) ?? defaults.useQuickWording
+        usePhrasePlayground = try container.decodeIfPresent(Bool.self, forKey: .usePhrasePlayground) ?? defaults.usePhrasePlayground
+        showsIntelligenceGlow = try container.decodeIfPresent(Bool.self, forKey: .showsIntelligenceGlow) ?? defaults.showsIntelligenceGlow
         speakWords = try container.decodeIfPresent(Bool.self, forKey: .speakWords) ?? defaults.speakWords
         speechRate = try container.decodeIfPresent(Double.self, forKey: .speechRate) ?? defaults.speechRate
         voiceIdentifier = try container.decodeIfPresent(String.self, forKey: .voiceIdentifier)
@@ -168,6 +208,25 @@ nonisolated enum GridMetrics {
 }
 
 extension GeometryProxy {
+    /// The active fold when it runs top to bottom (iPhone Duo partially folded like a book),
+    /// in this view's coordinates, or nil.
+    var verticalDivisionFrame: CGRect? {
+        if #available(iOS 27.1, *),
+           let frame = reservedRegions(kind: .division).first?.frame,
+           frame.height > frame.width {
+            return frame
+        }
+        return nil
+    }
+
+    /// True on a device with a folding display (iPhone Duo), folded or not.
+    var hasFoldingDisplay: Bool {
+        if #available(iOS 27.1, *) {
+            return !reservedRegions(kind: .division, options: .includeInactive).isEmpty
+        }
+        return false
+    }
+
     /// True when a hardware division (the iPhone Duo fold) runs through this view.
     /// The API needs iOS 27.1; earlier systems run only on devices without a fold.
     var crossesDisplayDivision: Bool {

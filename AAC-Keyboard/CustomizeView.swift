@@ -105,7 +105,7 @@ struct CustomizeView: View {
                     }
                     Slider(
                         value: $store.settings.keyboardHeight,
-                        in: KeyboardSettings.heightRange,
+                        in: KeyboardSettings.heightRange(for: store.deviceKind),
                         step: 10
                     ) {
                         Text("Keyboard Height")

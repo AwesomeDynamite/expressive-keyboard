@@ -21,14 +21,62 @@ final class KeyboardState {
     var hasFullAccess = true
     /// Predicted next words (or completions of a partly typed word) for the suggestion bar.
     var suggestions: [AACWord] = []
+    /// Whether Prediction Intelligence is still picking the next words. The suggestion bar
+    /// shows a short loading shimmer until they appear.
+    var isRankingSuggestions = false
+    /// Sentence Intelligence's full sentences, shown on the Apple Intelligence page. The
+    /// suggestion bar shows only predicted words.
+    var intelligentSuggestions: [IntelligentSuggestion] = []
+    /// Whether Sentence Intelligence is still writing sentences (thinking bubbles show).
+    var isThinkingSentences = false
     /// The category whose words are showing. Kept here rather than in the view so it
     /// survives the view being rebuilt (e.g. the Settings preview inside a Form).
     var selectedCategoryID: AACCategory.ID?
     /// Whether the 123 page (numbers and symbols) is showing in place of the word tiles.
-    var isShowingSymbols = false
+    var isShowingSymbols = false {
+        didSet { if isShowingSymbols { isShowingIntelligence = false } }
+    }
+    /// Whether the Apple Intelligence button shows at the start of the category bar
+    /// (Prediction Intelligence or Sentence Intelligence is on and the device supports Apple Intelligence).
+    var showsIntelligenceButton = false {
+        didSet { if !showsIntelligenceButton { isShowingIntelligence = false } }
+    }
+    /// Whether the Apple Intelligence page (the full sentence and likely next words) is
+    /// showing in place of the word tiles.
+    var isShowingIntelligence = false
+    /// The grammatically fitting next words, best first, for the Apple Intelligence page.
+    var intelligentWords: [AACWord] = []
     /// When the last key press was accepted, for Ignore Repeated Taps. Not shown anywhere,
     /// so changing it doesn't redraw the keyboard.
     @ObservationIgnored var lastAcceptedPress = Date.distantPast
+
+    /// Shows ARASAAC's picture on Phrase Intelligence tiles that don't have a bundled one.
+    /// The pictures are downloaded (with Full Access) and kept in memory only; a tile keeps its
+    /// emoji if there's no connection.
+    func loadQuickPictures() async {
+        guard hasFullAccess else { return }
+        let missing = intelligentWords.compactMap { word -> (UUID, Int)? in
+            guard word.resolvedPictogramID == nil, let id = BuiltInPictograms.onlineID(for: word.text) else { return nil }
+            return (word.id, id)
+        }
+        guard !missing.isEmpty else { return }
+        var found: [UUID: Int] = [:]
+        await withTaskGroup(of: (UUID, Int, Bool).self) { group in
+            for (wordID, id) in missing {
+                group.addTask { (wordID, id, await QuickPictures.load(id)) }
+            }
+            for await (wordID, id, loaded) in group where loaded {
+                found[wordID] = id
+            }
+        }
+        guard !Task.isCancelled, !found.isEmpty else { return }
+        intelligentWords = intelligentWords.map { word in
+            guard let id = found[word.id] else { return word }
+            var pictured = word
+            pictured.pictogramID = id
+            return pictured
+        }
+    }
 
     init(bank: WordBank, settings: KeyboardSettings, hasFullAccess: Bool = true) {
         self.bank = bank
@@ -39,10 +87,19 @@ final class KeyboardState {
     }
 }
 
+/// A full sentence from Sentence Intelligence. Choosing it replaces the words of the
+/// current sentence.
+struct IntelligentSuggestion: Identifiable, Equatable {
+    let id = UUID()
+    var text: String
+}
+
 /// Callbacks into whatever hosts the keyboard (the extension's text proxy, or nothing in previews).
 struct KeyboardActions {
     var insertWord: (AACWord) -> Void = { _ in }
     var insertSuggestion: (AACWord) -> Void = { _ in }
+    /// Uses a Sentence Intelligence sentence.
+    var insertIntelligentSuggestion: (IntelligentSuggestion) -> Void = { _ in }
     var insertPunctuation: (String) -> Void = { _ in }
     /// Inserts a character from the 123 symbols page.
     var insertSymbol: (String) -> Void = { _ in }
@@ -91,6 +148,8 @@ struct AACKeyboardView: View {
             }
             if state.isShowingSymbols {
                 symbolsGrid
+            } else if state.isShowingIntelligence {
+                intelligenceGrid
             } else {
                 wordGrid
             }
@@ -141,41 +200,66 @@ struct AACKeyboardView: View {
     /// (or finishes a partly typed word).
     private var suggestionBar: some View {
         HStack(spacing: 0) {
-            if state.suggestions.isEmpty {
-                // Keeps the bar's height while there's nothing to suggest.
-                Color.clear
-                    .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
-                    .accessibilityHidden(true)
-            }
-            ForEach(Array(state.suggestions.enumerated()), id: \.element.id) { index, word in
-                if index > 0 {
-                    Divider()
-                        .frame(height: 28)
-                }
-                Button(action: guarded { actions.insertSuggestion(word) }) {
-                    // The emoji and word are centered together as one unit in the slot, sitting
-                    // on the same text line with the same small gap in every slot.
-                    HStack(spacing: 6) {
-                        if state.settings.showSymbols, word.hasPicture {
-                            PictogramView(word: word, size: 34)
-                        }
-                        Text(word.text)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+            if state.suggestions.isEmpty && state.isRankingSuggestions {
+                // Prediction Intelligence is still choosing: a brief shimmer in each slot.
+                ForEach(0..<3, id: \.self) { index in
+                    if index > 0 {
+                        Divider()
+                            .frame(height: 28)
                     }
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
-                    .contentShape(.rect)
+                    SuggestionLoadingShimmer()
+                        .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
                 }
-                .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 8, fallback: SuggestionButtonStyle())
-                .accessibilityLabel(word.text)
-                .accessibilityHint("Suggested word")
-                .accessibilityAddTraits(.isKeyboardKey)
-                .accessibilityShowsLargeContentViewer { Text(word.text) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Finding suggestions")
+            } else {
+                // Always three equal slots, like the system keyboard, so each word's tap area
+                // is its whole third of the bar, wherever the word sits and however many there are.
+                ForEach(0..<Self.suggestionSlots, id: \.self) { index in
+                    if index > 0 {
+                        Divider()
+                            .frame(height: 28)
+                    }
+                    if index < state.suggestions.count {
+                        suggestionButton(state.suggestions[index])
+                    } else {
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
         }
+    }
+
+    /// How many places the suggestion bar has.
+    private static let suggestionSlots = WordPredictor.suggestionCount
+
+    /// One predicted word, filling its whole slot of the bar.
+    private func suggestionButton(_ word: AACWord) -> some View {
+        Button(action: guarded { actions.insertSuggestion(word) }) {
+            // The emoji and word are centered together as one unit in the slot, sitting
+            // on the same text line with the same small gap in every slot.
+            HStack(spacing: 6) {
+                if state.settings.showSymbols, word.hasPicture {
+                    PictogramView(word: word, size: 34)
+                }
+                Text(word.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .font(.body)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
+            .contentShape(.rect)
+        }
+        .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 8, fallback: SuggestionButtonStyle())
+        .accessibilityLabel(word.text)
+        .accessibilityHint("Suggested word")
+        .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityShowsLargeContentViewer { Text(word.text) }
+        .id(word.id)
     }
 
     // MARK: - Category bar
@@ -184,14 +268,19 @@ struct AACKeyboardView: View {
         ScrollView(.horizontal) {
             AdaptiveGlassContainer(spacing: spacing) {
                 HStack(spacing: spacing) {
+                    if state.showsIntelligenceButton {
+                        intelligenceChip
+                    }
                     ForEach(categories) { category in
                         categoryChip(
                             category,
-                            isSelected: !state.isShowingSymbols && category.id == selectedCategory?.id
+                            isSelected: !state.isShowingSymbols && !state.isShowingIntelligence
+                                && category.id == selectedCategory?.id
                         ) {
-                            // Picking a category also leaves the symbols page.
+                            // Picking a category also leaves the symbols and Apple Intelligence pages.
                             state.selectedCategoryID = category.id
                             state.isShowingSymbols = false
+                            state.isShowingIntelligence = false
                         }
                     }
                 }
@@ -201,7 +290,14 @@ struct AACKeyboardView: View {
         }
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
+        // The chips' taller tap areas overlap the gaps above and below the bar instead of
+        // making it taller, so the word grid keeps its room.
+        .padding(.vertical, -Self.chipHitSlop)
     }
+
+    /// How far a category chip's tap area reaches past the chip, above and below: with the
+    /// chip's own 32 pt that makes the 44 pt minimum. It fits inside the 6 pt gaps.
+    private static let chipHitSlop: CGFloat = 6
 
     private func categoryChip(_ category: AACCategory, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -220,11 +316,168 @@ struct AACKeyboardView: View {
                 isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
                 in: .capsule
             )
+            // A taller invisible tap area (44 pt), reaching into the gaps above and below.
+            .padding(.vertical, Self.chipHitSlop)
+            .contentShape(.rect)
         }
         .buttonStyle(KeyboardKeyButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text("\(category.symbol) \(category.name)")
+        }
+    }
+
+    // MARK: - Apple Intelligence page
+
+    private func intelligenceHeader(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Sentence Intelligence's sentences, thinking bubbles while it writes, or "Nothing to identify".
+    private func intelligenceSection(_ title: LocalizedStringKey, suggestions: [IntelligentSuggestion]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            intelligenceHeader(title)
+            if state.isThinkingSentences {
+                IntelligenceGeneratingPanel(cornerRadius: 12)
+                    .frame(height: 44)
+                    .transition(.opacity)
+            } else if suggestions.isEmpty {
+                Text("Nothing to identify")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            } else {
+                ForEach(suggestions) { suggestion in
+                    Button(action: guarded { actions.insertIntelligentSuggestion(suggestion) }) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            AppleIntelligenceText(verbatim: suggestion.text, shimmerDuration: .seconds(2))
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.body.weight(.medium))
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .adaptiveGlass(.regular, in: .rect(cornerRadius: 12))
+                        .contentShape(.rect(cornerRadius: 12))
+                    }
+                    .id(suggestion.id)
+                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 12, fallback: KeyboardKeyButtonStyle())
+                    .accessibilityLabel(suggestion.text)
+                    .accessibilityHint("On-Device AI sentence. Replaces the words you typed.")
+                    .accessibilityAddTraits(.isKeyboardKey)
+                }
+            }
+        }
+    }
+
+    /// The sparkle button at the start of the category bar. Its bubble glows while Sentence
+    /// Intelligence has sentences ready, and it opens the Apple Intelligence page.
+    private var intelligenceChip: some View {
+        let isSelected = state.isShowingIntelligence
+        return Button {
+            state.isShowingIntelligence.toggle()
+            if state.isShowingIntelligence { state.isShowingSymbols = false }
+        } label: {
+            Image(systemName: "sparkles")
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .adaptiveGlass(
+                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
+                in: .capsule
+            )
+            // The whole bubble glows while Sentence Intelligence has sentences ready.
+            .appleIntelligenceGlow(
+                state.settings.showsIntelligenceGlow && !state.intelligentSuggestions.isEmpty && !isSelected,
+                in: .capsule
+            )
+            .padding(.vertical, Self.chipHitSlop)
+            .contentShape(.rect)
+        }
+        .buttonStyle(KeyboardKeyButtonStyle())
+        .accessibilityLabel("On-Device AI")
+        .accessibilityValue(state.intelligentSuggestions.isEmpty ? "" : "Suggestions ready")
+        .accessibilityHint("Shows full sentences and the words likely to come next")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Label("On-Device AI", systemImage: "sparkles")
+        }
+    }
+
+    /// The Apple Intelligence page: Sentence Intelligence's full sentences, then Phrase
+    /// Intelligence (the predicted next words with their pictures). Empty sections say
+    /// "Nothing to identify"; while Apple Intelligence works, thinking bubbles show.
+    private var intelligenceGrid: some View {
+        GeometryReader { proxy in
+            let count = GridMetrics.columnCount(
+                for: proxy.size.width,
+                minTileWidth: state.settings.tileSize.minWidth,
+                spacing: spacing,
+                preferEven: proxy.crossesDisplayDivision
+            )
+            let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: spacing) {
+                    Label("On-Device AI can make mistakes. Check suggestions before you send them.", systemImage: "exclamationmark.bubble")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                    intelligenceHeader("Phrase Intelligence")
+                    Text("Your predicted words show here.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                    if state.isRankingSuggestions {
+                        // Apple Intelligence is choosing: one glowing panel where the words will go.
+                        IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
+                            .frame(height: state.settings.tileSize.height * 2 + spacing)
+                            .padding(2)
+                    } else if state.intelligentWords.isEmpty {
+                        Text("Nothing to identify")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+                    } else {
+                        AdaptiveGlassContainer(spacing: spacing) {
+                            LazyVGrid(columns: columns, spacing: spacing) {
+                                ForEach(state.intelligentWords) { word in
+                                    Button(action: guarded { actions.insertWord(word) }) {
+                                        WordTile(word: word, settings: state.settings, isInteractive: false)
+                                    }
+                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, fallback: KeyboardKeyButtonStyle())
+                                    .accessibilityAddTraits(.isKeyboardKey)
+                                    .accessibilityShowsLargeContentViewer { Text(word.text) }
+                                }
+                            }
+                            .padding(2)
+                        }
+                        // Pictures that aren't bundled come from ARASAAC while this page is open.
+                        .task(id: state.intelligentWords.map(\.id)) {
+                            await state.loadQuickPictures()
+                        }
+                    }
+                    // Full sentences come last, below the predicted words.
+                    if state.settings.useQuickWording {
+                        intelligenceSection("Sentence Intelligence", suggestions: state.intelligentSuggestions)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -250,7 +503,7 @@ struct AACKeyboardView: View {
                                     Button(action: guarded { actions.insertSymbol(symbol) }) {
                                         Text(symbol)
                                             .font(.title3)
-                                            .frame(maxWidth: .infinity, minHeight: 40)
+                                            .frame(maxWidth: .infinity, minHeight: 44)
                                             // Not interactive glass, for the same reason as the word tiles.
                                             .adaptiveGlass(.regular, in: .rect(cornerRadius: 10))
                                             .contentShape(.rect(cornerRadius: 10))
@@ -578,6 +831,37 @@ private struct SuggestionButtonStyle: ButtonStyle {
     }
 }
 
+/// A rounded placeholder in Apple Intelligence colors, with a light sweeping across it,
+/// shown in a suggestion slot while Prediction Intelligence picks the next words.
+private struct SuggestionLoadingShimmer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { timeline in
+            // The light crosses the placeholder about once a second.
+            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
+            Capsule()
+                .fill(LinearGradient(colors: AppleIntelligenceText.colors, startPoint: .leading, endPoint: .trailing))
+                .opacity(0.35)
+                .overlay {
+                    GeometryReader { proxy in
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.8), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: proxy.size.width * 0.5)
+                        .offset(x: (phase * 1.5 - 0.5) * proxy.size.width)
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 14)
+                .padding(.horizontal, 22)
+        }
+        .transition(.opacity)
+    }
+}
+
 #Preview {
     AACKeyboardView(
         state: KeyboardState(bank: .standard, settings: KeyboardSettings()),
@@ -585,5 +869,16 @@ private struct SuggestionButtonStyle: ButtonStyle {
     )
     .frame(height: 320)
     .background(Color(.systemGray6))
+}
+
+#Preview("On-Device AI") {
+    let state = KeyboardState(bank: .standard, settings: KeyboardSettings())
+    state.showsIntelligenceButton = true
+    state.isShowingIntelligence = false
+    state.intelligentSuggestions = [IntelligentSuggestion(text: "can i get some cold water please")]
+    state.intelligentWords = WordPredictor().suggestions(for: "I want ", in: .standard)
+    return AACKeyboardView(state: state, actions: .preview)
+        .frame(height: 320)
+        .background(Color(.systemGray6))
 }
 

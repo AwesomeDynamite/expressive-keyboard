@@ -22,6 +22,23 @@ final class WordBankStore {
         }
     }
 
+    /// This device's kind, for size defaults and the keyboard height range.
+    private(set) var deviceKind: KeyboardSettings.DeviceKind
+    /// On first launch on a phone, whether to check for a folding display (iPhone Duo).
+    @ObservationIgnored private var needsFoldableCheck: Bool
+
+    /// Called once the app's window is up: on first launch on iPhone Duo, switches to its
+    /// defaults (extra large buttons).
+    func applyFoldableDefaultsIfNeeded(isFoldable: Bool) {
+        guard needsFoldableCheck else { return }
+        needsFoldableCheck = false
+        guard isFoldable else { return }
+        deviceKind = .foldable
+        if settings.tileSize == KeyboardSettings.defaults(for: .phone).tileSize {
+            settings.tileSize = KeyboardSettings.defaults(for: .foldable).tileSize
+        }
+    }
+
     /// Downloads from "Download More Words". Kept here so downloads continue between screens.
     let packDownloader = PictogramPackDownloader()
 
@@ -36,7 +53,13 @@ final class WordBankStore {
             loaded.categories[index].symbol = "🧱"
         }
         bank = loaded
-        settings = SharedStorage.loadSettings()
+        // iPad is known right away; iPhone Duo is found once the app's window appears
+        // (see `applyFoldableDefaultsIfNeeded`).
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let kind: KeyboardSettings.DeviceKind = isPad ? .pad : .phone
+        deviceKind = kind
+        needsFoldableCheck = !SharedStorage.hasSavedSettings && !isPad
+        settings = SharedStorage.loadSettings(defaultsFor: kind)
         // Persist on first launch so word IDs stay stable between app and keyboard.
         SharedStorage.saveWordBank(bank)    }
 
@@ -61,7 +84,7 @@ final class WordBankStore {
 
     /// Re-reads settings the keyboard may have changed (e.g. the speech toggle).
     func reloadSettings() {
-        settings = SharedStorage.loadSettings()
+        settings = SharedStorage.loadSettings(defaultsFor: deviceKind)
     }
 
     /// Replaces all categories, words, and phrases with the built-in word bank.
@@ -80,11 +103,14 @@ final class WordBankStore {
     }
 
     /// Adds downloaded words to the category with the given name, creating it if needed.
-    /// Words already somewhere in the bank are skipped.
+    /// Words already in that category (or with a pictogram already in the bank) are skipped;
+    /// the same word may be in other categories, where it can mean something else.
     func addDownloadedWords(_ entries: [MorePictogramPack.Entry], toCategoryNamed name: String, symbol: String) {
-        var existing = bank.allTexts
+        let existing = bank.downloadedIndex
+        var addedTexts: Set<String> = []
         let words = entries.compactMap { entry -> AACWord? in
-            guard existing.insert(entry.text.lowercased()).inserted else { return nil }
+            guard !existing.contains(entry, inPackNamed: name),
+                  addedTexts.insert(entry.text.lowercased()).inserted else { return nil }
             return AACWord(text: entry.text, symbol: "", kind: entry.kind, pictogramID: entry.pictogramID)
         }
         guard !words.isEmpty else { return }
@@ -97,12 +123,22 @@ final class WordBankStore {
 
     /// Puts every keyboard setting back to its default value.
     func resetSettings() {
-        settings = KeyboardSettings()
+        settings = KeyboardSettings.defaults(for: deviceKind)
     }
 
     /// Asks the keyboard to forget the word patterns it learned for predictions.
     func resetPredictions() {
         SharedStorage.requestPredictionReset()
+    }
+
+    /// Makes the keyboard forget the next-word choices Prediction Intelligence remembered.
+    func resetPredictionIntelligence() {
+        SharedStorage.requestPredictionIntelligenceReset()
+    }
+
+    /// Makes the keyboard forget the sentences Sentence Intelligence learned writing style from.
+    func resetSentenceIntelligence() {
+        SharedStorage.requestSentenceIntelligenceReset()
     }
 
     /// Restores the app to how it was on first launch: word bank, settings, and learned predictions.

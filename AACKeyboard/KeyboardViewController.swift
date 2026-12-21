@@ -11,7 +11,11 @@ import AVFoundation
 
 class KeyboardViewController: UIInputViewController {
 
-    private let state = KeyboardState(bank: SharedStorage.loadWordBank(), settings: SharedStorage.loadSettings())
+    private let state = KeyboardState(bank: SharedStorage.loadWordBank(), settings: SharedStorage.loadSettings(defaultsFor: KeyboardViewController.deviceKind))
+    /// iPad or phone, for the size defaults when the app hasn't saved settings yet.
+    private static var deviceKind: KeyboardSettings.DeviceKind {
+        UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
+    }
     private let synthesizer = AVSpeechSynthesizer()
     /// Next-word predictions, learned from what this person taps.
     private var predictor = WordPredictor.load()
@@ -26,6 +30,16 @@ class KeyboardViewController: UIInputViewController {
     private var lastContext = ""
     /// The Apple Intelligence request in flight, cancelled when the text changes.
     private var rankTask: Task<Void, Never>?
+    /// Apple Intelligence's picks for each sentence already ranked, so the same sentence
+    /// always shows the same words, instantly.
+    private var rankedCache: [String: [String]] = [:]
+    /// The most recent Prediction Intelligence reset this keyboard has already applied.
+    private static let handledRankingResetKey = "handledPredictionIntelligenceResetDate"
+    /// The Sentence Intelligence request in flight, cancelled when the text changes.
+    private var sentenceTask: Task<Void, Never>?
+    /// The last Sentence Intelligence sentence inserted (with its trailing space), so
+    /// choosing another one right after replaces it completely.
+    private var lastInsertedSentence: String?
     /// The taps felt on key presses (need Full Access, like all keyboard haptics).
     /// Like the system keyboard: a light tap for words, a fuller one for space and the
     /// other bottom keys, and a crisp one for delete.
@@ -47,6 +61,7 @@ class KeyboardViewController: UIInputViewController {
         let actions = KeyboardActions(
             insertWord: { [weak self] word in self?.insert(word) },
             insertSuggestion: { [weak self] word in self?.insertSuggestion(word) },
+            insertIntelligentSuggestion: { [weak self] suggestion in self?.insertIntelligentSuggestion(suggestion) },
             insertPunctuation: { [weak self] mark in self?.insertPunctuation(mark) },
             insertSymbol: { [weak self] symbol in self?.insertSymbol(symbol) },
             insertSpace: { [weak self] in self?.textDocumentProxy.insertText(" ") },
@@ -77,7 +92,7 @@ class KeyboardViewController: UIInputViewController {
         host.didMove(toParent: self)
 
         // The keyboard height is user-configurable in the app's settings.
-        let height = view.heightAnchor.constraint(equalToConstant: state.settings.keyboardHeight)
+        let height = view.heightAnchor.constraint(equalToConstant: keyboardHeight)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
@@ -96,13 +111,21 @@ class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         // Pick up any word bank or settings changes made in the app.
         state.bank = SharedStorage.loadWordBank()
-        state.settings = SharedStorage.loadSettings()
+        state.settings = SharedStorage.loadSettings(defaultsFor: Self.deviceKind)
         // Reload so a "reset predictions" request from the app takes effect.
         predictor = WordPredictor.load()
         predictor.setLexicon(lexicon)
+        // A "reset Prediction Intelligence" request from the app forgets the remembered choices.
+        let rankingReset = SharedStorage.predictionIntelligenceResetDate
+        if rankingReset > UserDefaults.standard.double(forKey: Self.handledRankingResetKey) {
+            rankedCache.removeAll()
+            UserDefaults.standard.set(rankingReset, forKey: Self.handledRankingResetKey)
+        }
         lastContext = textDocumentProxy.documentContextBeforeInput ?? ""
         state.hasFullAccess = hasFullAccess
-        heightConstraint?.constant = state.settings.keyboardHeight
+        heightConstraint?.constant = keyboardHeight
+        // Get the on-device model ready before the first word is typed.
+        if state.settings.useAppleIntelligence { PredictionRanker.prepare() }
         updateSuggestions()
     }
 
@@ -126,6 +149,28 @@ class KeyboardViewController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
         updateSuggestions()
+    }
+
+    /// The chosen height, kept a little shorter than the screen so the text being typed
+    /// stays visible (iPad allows very tall keyboards, and rotating makes the screen shorter).
+    private var keyboardHeight: CGFloat {
+        let chosen = state.settings.keyboardHeight
+        guard let screenHeight = view.window?.windowScene?.screen.bounds.height else { return chosen }
+        return min(chosen, max(240, screenHeight - 160))
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self else { return }
+            heightConstraint?.constant = keyboardHeight
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // The window (and so the screen size) is known now.
+        heightConstraint?.constant = keyboardHeight
     }
 
     override func viewWillLayoutSubviews() {
@@ -193,39 +238,159 @@ class KeyboardViewController: UIInputViewController {
         insert(word)
     }
 
-    /// Refreshes the suggestion bar from the text before the cursor.
+    /// The pending suggestion refresh. Quick bursts of key presses (like tapping a symbol over
+    /// and over) and the text-changed callbacks they cause are combined into one refresh,
+    /// so the keyboard never falls behind the taps.
+    private var suggestionUpdateTask: Task<Void, Never>?
+
+    /// Refreshes the suggestion bar from the text before the cursor, once the taps pause
+    /// for a moment.
     private func updateSuggestions() {
+        suggestionUpdateTask?.cancel()
+        suggestionUpdateTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            self?.refreshSuggestions()
+        }
+    }
+
+    private func refreshSuggestions() {
         guard state.settings.showPredictions else {
+            rankTask?.cancel()
+            state.isRankingSuggestions = false
             state.suggestions = []
             return
         }
         let context = textDocumentProxy.documentContextBeforeInput ?? ""
-        state.suggestions = predictor.suggestions(for: context, in: state.bank)
-        rerankWithAppleIntelligence(context: context)
+        let standard = predictor.suggestions(for: context, in: state.bank)
+        updateIntelligentSuggestions(context: context)
+        // With Prediction Intelligence, the words appear once, already in Apple
+        // Intelligence's order, instead of showing the standard order and then reshuffling.
+        if !rerankWithAppleIntelligence(context: context, standard: standard) {
+            state.suggestions = standard
+        }
     }
 
-    /// Lets Apple Intelligence reorder the next-word suggestions on the device. Only used if
-    /// it answers quickly and the text hasn't changed, so the bar never shifts under a finger.
-    private func rerankWithAppleIntelligence(context: String) {
-        rankTask?.cancel()
-        guard state.settings.useAppleIntelligence, PredictionRanker.isSupported,
-              WordPredictor.partialWord(in: context).isEmpty else { return }
-        let candidates = predictor.candidates(for: context, in: state.bank)
-        guard candidates.count > 1 else { return }
+    // MARK: - Sentence Intelligence
+
+    private var canUseIntelligence: Bool {
+        state.settings.showPredictions && PredictionRanker.isSupported && canLearnSentences
+    }
+
+    /// Offers full sentences once a few words are typed and the person pauses. Anything shown
+    /// is cleared as soon as the text changes.
+    private func updateIntelligentSuggestions(context: String) {
+        sentenceTask?.cancel()
+        state.intelligentSuggestions = []
+        state.isThinkingSentences = false
+        // Prediction Intelligence alone shows the button too (for the Phrase Intelligence
+        // page); only ready sentences make it glow.
+        state.showsIntelligenceButton = canUseIntelligence
+            && (state.settings.useAppleIntelligence || state.settings.useQuickWording)
+        // The grammatically fitting next words for the Apple Intelligence page.
+        state.intelligentWords = state.showsIntelligenceButton
+            ? predictor.candidates(for: context, in: state.bank, limit: 12) : []
+        guard canUseIntelligence, state.settings.useQuickWording else { return }
+
         let sentence = WordPredictor.currentSentence(in: context)
-        let shown = state.suggestions
+        guard WordPredictor.partialWord(in: context).isEmpty,
+              sentence.split(separator: " ").count >= 2 else { return }
+        let examples = predictor.recentSentences
+        // Earlier sentences in the same text, so the meaning fits the conversation.
+        let earlier = context.range(of: sentence, options: .backwards).map { String(context[..<$0.lowerBound]) } ?? ""
+        sentenceTask = Task { [weak self] in
+            // Wait for a pause, so it doesn't work on every tap.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            self.state.isThinkingSentences = true
+            let sentences = await IntelligenceFeatures.sentences(for: sentence, earlier: earlier, examples: examples)
+            guard !Task.isCancelled else { return }
+            self.state.isThinkingSentences = false
+            self.state.intelligentSuggestions = sentences.map { IntelligentSuggestion(text: $0) }
+        }
+    }
+
+    /// Replaces the words of the current sentence with the chosen full sentence. Choosing
+    /// another one right after replaces the whole earlier choice, even if it ended with a
+    /// question or exclamation mark.
+    private func insertIntelligentSuggestion(_ suggestion: IntelligentSuggestion) {
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        let deleteCount: Int
+        if let last = lastInsertedSentence, before.hasSuffix(last) {
+            deleteCount = last.count
+        } else {
+            let sentence = WordPredictor.currentSentence(in: before)
+            let trailingSpaces = before.reversed().prefix { $0 == " " }.count
+            deleteCount = sentence.count + trailingSpaces
+        }
+        for _ in 0..<deleteCount {
+            proxy.deleteBackward()
+        }
+        let inserted = suggestion.text + " "
+        proxy.insertText(inserted)
+        lastInsertedSentence = inserted
+        if state.settings.speakWords {
+            speak(suggestion.text)
+        }
+        state.intelligentSuggestions = []
+        updateSuggestions()
+    }
+
+    /// Shows the next-word suggestions in Apple Intelligence's order, on the device.
+    /// Returns false when Apple Intelligence isn't used for this text, so the caller shows
+    /// `standard` right away. Otherwise the bar is filled once: with Apple Intelligence's
+    /// picks, or with `standard` if it doesn't answer in time. It never reshuffles.
+    @discardableResult
+    private func rerankWithAppleIntelligence(context: String, standard: [AACWord]) -> Bool {
+        rankTask?.cancel()
+        state.isRankingSuggestions = false
+        guard state.settings.useAppleIntelligence, PredictionRanker.isSupported,
+              WordPredictor.partialWord(in: context).isEmpty else { return false }
+        let candidates = predictor.candidates(for: context, in: state.bank)
+        guard candidates.count > 1 else { return false }
+        let sentence = WordPredictor.currentSentence(in: context)
+        let earlier = context.range(of: sentence, options: .backwards).map { String(context[..<$0.lowerBound]) } ?? ""
+        let key = sentence.lowercased() + "|" + candidates.map { $0.text.lowercased() }.joined(separator: ",")
+
+        if let cached = rankedCache[key] {
+            apply(ranked: cached, candidates: candidates, standard: standard)
+            return true
+        }
+        // Only a loading shimmer shows until the answer (or the time limit), so words don't move.
+        state.suggestions = []
+        state.isRankingSuggestions = true
         rankTask = Task { [weak self] in
-            guard let ranked = await PredictionRanker.rank(sentence: sentence, candidates: candidates.map(\.text)),
-                  !ranked.isEmpty, !Task.isCancelled, let self,
-                  (textDocumentProxy.documentContextBeforeInput ?? "") == context,
-                  state.suggestions == shown else { return }
-            let byText = Dictionary(candidates.map { ($0.text.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-            var words = ranked.compactMap { byText[$0.lowercased()] ?? self.predictor.word(forSuggestion: $0, in: self.state.bank) }
-            // Fill any empty places with the predictor's own picks.
-            for word in shown where words.count < shown.count && !words.contains(where: { $0.text.lowercased() == word.text.lowercased() }) {
-                words.append(word)
+            let ranked = await PredictionRanker.rank(sentence: sentence, earlier: earlier, candidates: candidates.map(\.text))
+            // A newer change cancels this task. (Comparing the text again isn't reliable: after
+            // a return, iOS can report the text before the cursor differently each time, which
+            // left the bar empty.)
+            guard !Task.isCancelled, let self else { return }
+            self.state.isRankingSuggestions = false
+            if let ranked, !ranked.isEmpty {
+                if self.rankedCache.count > 200 { self.rankedCache.removeAll() }
+                self.rankedCache[key] = ranked
+                self.apply(ranked: ranked, candidates: candidates, standard: standard)
+            } else {
+                self.state.suggestions = standard
             }
-            state.suggestions = Array(words.prefix(max(shown.count, 1)))
+        }
+        return true
+    }
+
+    /// Fills the suggestion bar with Apple Intelligence's picks, topped up with the
+    /// predictor's own, and puts them first on the Apple Intelligence page.
+    private func apply(ranked: [String], candidates: [AACWord], standard: [AACWord]) {
+        let byText = Dictionary(candidates.map { ($0.text.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        var words = ranked.compactMap { byText[$0.lowercased()] ?? predictor.word(forSuggestion: $0, in: state.bank) }
+        // Fill any empty places with the predictor's own picks.
+        for word in standard where words.count < standard.count && !words.contains(where: { $0.text.lowercased() == word.text.lowercased() }) {
+            words.append(word)
+        }
+        state.suggestions = Array(words.prefix(max(standard.count, 1)))
+        if state.showsIntelligenceButton {
+            let picked = Set(words.map { $0.text.lowercased() })
+            state.intelligentWords = words + state.intelligentWords.filter { !picked.contains($0.text.lowercased()) }
         }
     }
 
@@ -251,10 +416,17 @@ class KeyboardViewController: UIInputViewController {
         return true
     }
 
+    /// The sentence most recently learned, so tapping "." or "!" again and again doesn't
+    /// learn (and save) the same sentence each time.
+    private var lastLearnedSentence = ""
+
     /// Learns the last sentence in `text` (including dictated or pasted words).
     private func learnSentence(endingAt text: String) {
         guard canLearnSentences else { return }
-        predictor.learnSentence(WordPredictor.currentSentence(in: text))
+        let sentence = WordPredictor.currentSentence(in: text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sentence.contains(where: \.isLetter), sentence != lastLearnedSentence else { return }
+        lastLearnedSentence = sentence
+        predictor.learnSentence(sentence)
         predictor.save()
         unsavedLearnCount = 0
     }

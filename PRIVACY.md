@@ -17,12 +17,15 @@ Expressive Keyboard is built so that what you say stays with you. The app and th
 
 The keyboard suggests the words you're likely to use next. Everything below happens only on your device, and nothing is ever uploaded.
 
-- **What it learns.** Which words you use and which words usually come after which. It learns from the words you tap and, at the end of each sentence, from the whole sentence, including words you dictate. It doesn't keep a copy of your messages, only word counts.
+- **What it learns.** Which words you use and which words usually come after which. It learns from the words you tap and, at the end of each sentence, from the whole sentence, including words you dictate. It keeps word counts, plus your last 15 sentences (for Sentence Intelligence, below), all on your device.
 - **Where it's kept.** Only inside the keyboard on your device. It isn't shared with the app, backed up by Expressive Keyboard, or sent to me or anyone else.
 - **What it never learns from.** Password, email address, web address, phone number, number, and credit card fields. Numbers and email or web addresses are skipped everywhere.
 - **Contact names and text replacements.** iOS gives every keyboard a list of your contacts' names and the text replacements you set up in Settings, so it can suggest them. Expressive Keyboard reads this list on your device, keeps it only in memory while the keyboard is open, and never saves or sends it.
 - **Grammar and everyday words.** Built-in rules and word lists help suggestions make correct sentences. They run on your device and need no internet.
-- **Apple Intelligence (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. This is **Prediction Intelligence** in **Settings › Apple Intelligence Features**, and you can turn it off there. On devices without Apple Intelligence, or when it's off, the standard engine is used.
+- **On-Device AI (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. This is **Prediction Intelligence** in **Settings › On-Device AI**, and you can turn it off there. On devices without Apple Intelligence, or when it's off, the standard engine is used.
+- **Sentence Intelligence (optional, beta).** On devices with Apple Intelligence, the keyboard can turn the words you've typed into complete, well-written sentences. To use the words you tend to use, it shows Apple's on-device model a few of the last sentences you sent. Those sentences are kept only on your device (in the keyboard's own storage), the last 15 at most, and are erased when you reset predictions or use **Settings › Reset Sentence Intelligence**. Nothing is sent anywhere.
+- **Phrase Playground (optional, beta).** In the app, Apple's on-device model can make phrase ideas. It uses only the topic you type (or the word you're adding) and your saved phrases (so it doesn't repeat them), on your device.
+- You can turn each On-Device AI feature off in **Settings › On-Device AI** (or when first setting up the app). They're powered by Apple's on-device models through Apple Intelligence, appear only on devices that support it, and some are in beta.
 - **Turning it off or erasing it.** Turn off **Predict Next Word** in **Customize**, or erase what the keyboard learned with **Settings › Reset Learned Predictions**.
 
 ## Agreeing to this policy
@@ -35,8 +38,9 @@ Everything built in works offline. The app connects to the internet only when yo
 
 - **Pictogram search.** The word you search for is sent to [ARASAAC](https://arasaac.org) (the Government of Aragón's pictogram library) to find matching pictures. The app also downloads ARASAAC's list of keywords to suggest searches.
 - **Choosing a picture or Download More Words.** Pictograms are downloaded from ARASAAC and saved on your device.
+- **Phrase Intelligence pictures in the keyboard (with Full Access).** Most predicted words use pictures built into the app. When a predicted word has no built-in picture, the keyboard downloads ARASAAC's picture for it while the Phrase Intelligence page is open. The picture is kept only in memory and is gone when the keyboard closes. Without Full Access or a connection, the word shows an emoji instead.
 
-These requests contain only the search word or the picture being downloaded. They don't include your name, your word bank, or anything you type with the keyboard. ARASAAC's own privacy policy covers its website and service.
+These requests contain only the search word or the picture being downloaded. They don't include your name, your word bank, or what you type with the keyboard, though a downloaded Phrase Intelligence picture shows ARASAAC which pictogram was needed. ARASAAC's own privacy policy covers its website and service.
 
 ## When you email me
 

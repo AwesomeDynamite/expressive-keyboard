@@ -109,7 +109,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    ForEach(ResetOption.allCases) { option in
+                    ForEach(resetOptions) { option in
                         ResetButton(option: option) { reset(option) }
                     }
                 } header: {
@@ -148,12 +148,25 @@ struct SettingsView: View {
         }
     }
 
+    /// Every reset, with the Apple Intelligence ones only while those features are on.
+    private var resetOptions: [ResetOption] {
+        ResetOption.allCases.filter { option in
+            switch option {
+            case .predictionIntelligence: aiStatus == .available && store.settings.useAppleIntelligence
+            case .sentenceIntelligence: aiStatus == .available && store.settings.useQuickWording
+            default: true
+            }
+        }
+    }
+
     private func reset(_ option: ResetOption) {
         switch option {
         case .categories: store.restoreBuiltInCategories()
         case .wordBank: store.resetWordBank()
         case .settings: store.resetSettings()
         case .predictions: store.resetPredictions()
+        case .predictionIntelligence: store.resetPredictionIntelligence()
+        case .sentenceIntelligence: store.resetSentenceIntelligence()
         case .everything: store.resetEverything()
         }
     }
@@ -168,13 +181,18 @@ private struct AppleIntelligenceSection: View {
 
     private var isAvailable: Bool { status == .available }
 
+    /// Whether "Glow When Ready" shows: Sentence Intelligence is on and usable.
+    private var showsGlowOption: Bool {
+        isAvailable && store.settings.showPredictions && store.settings.useQuickWording
+    }
+
     var body: some View {
         @Bindable var store = store
         switch status {
         case .notSupported:
             // No Apple Intelligence options at all, just a plain note.
             Section {
-                LabeledContent("Apple Intelligence", value: "Unsupported")
+                LabeledContent("On-Device AI", value: "Unsupported")
             } header: {
                 header
             }
@@ -186,103 +204,84 @@ private struct AppleIntelligenceSection: View {
             }
         case .available, .turnedOff, .notReady:
             Section {
-                Toggle(isOn: $store.settings.useAppleIntelligence) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if isAvailable {
-                            AppleIntelligenceText("Prediction Intelligence")
-                                .font(.headline)
-                        } else {
-                            Text("Prediction Intelligence")
-                                .font(.headline)
+                featureToggle(
+                    "Prediction Intelligence",
+                    detail: "Understands your whole sentence to pick the most natural next words, and gives you more word options to choose from. The standard engine uses grammar rules and the words you've used, and works on every device.",
+                    isOn: $store.settings.useAppleIntelligence,
+                    needsPredictions: true,
+                    identifier: "predictionIntelligenceToggle"
+                )
+                featureToggle(
+                    "Sentence Intelligence",
+                    detail: "Tap a few words, like “want water cold”, and get complete sentences, like “Can I have some cold water please”. They're well written without periods or commas, and use the words you tend to use (it learns from the sentences you send, on this device).",
+                    isOn: $store.settings.useQuickWording,
+                    needsPredictions: true,
+                    identifier: "sentenceIntelligenceToggle"
+                )
+                // A sub-setting of Sentence Intelligence, shown only while it's on.
+                if showsGlowOption {
+                    Toggle(isOn: $store.settings.showsIntelligenceGlow) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Glow When Ready")
+                            Text("The sparkle button glows when sentences are ready.")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        Text("Uses Apple Intelligence to understand the whole sentence and pick the most natural next words. The standard engine uses grammar rules and the words you've used, and works on every device.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
                     }
+                    .padding(.leading, 20)
+                    .accessibilityIdentifier("intelligenceGlowToggle")
                 }
-                .disabled(!isAvailable || !store.settings.showPredictions)
-                .accessibilityIdentifier("predictionIntelligenceToggle")
+                featureToggle(
+                    "Phrase Playground",
+                    detail: "Generate phrase ideas for any topic when you add phrases, then keep the ones you like.",
+                    isOn: $store.settings.usePhrasePlayground,
+                    needsPredictions: false,
+                    identifier: "phrasePlaygroundToggle"
+                )
             } header: {
                 header
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
-                    if isAvailable {
-                        Text("Runs on this device. Nothing is sent anywhere.")
-                    } else {
+                    if !isAvailable {
                         Text(status.explanation)
                     }
-                    Text("More Apple Intelligence features coming soon.")
+                    Text("Some of these features are in beta. They run privately on your device using Apple Intelligence, and nothing is sent anywhere. Suggestions shimmer briefly when generated.")
+                    Text("Suggest more On-Device AI features! Open to suggestions.")
                 }
             }
+            .animation(.default, value: showsGlowOption)
         }
     }
 
+    /// A feature's switch, with its name in the On-Device AI style when it can be used.
+    private func featureToggle(
+        _ title: LocalizedStringKey,
+        detail: LocalizedStringKey,
+        isOn: Binding<Bool>,
+        needsPredictions: Bool,
+        identifier: String
+    ) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 4) {
+                if isAvailable {
+                    AppleIntelligenceText(title)
+                        .font(.headline)
+                } else {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!isAvailable || (needsPredictions && !store.settings.showPredictions))
+        .accessibilityIdentifier(identifier)
+    }
+
     private var header: some View {
-        Label("Apple Intelligence Features", systemImage: "sparkles")
-    }
-}
-
-/// Text in the Apple Intelligence style: Apple's orange, pink, purple, and blue, slowly
-/// shimmering across the letters. It stays still
-/// when Reduce Motion is on. The colors are darker in light mode and lighter in dark mode
-/// so the text stays readable.
-private struct AppleIntelligenceText: View {
-    let text: LocalizedStringKey
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var phase: CGFloat = 0
-
-    init(_ text: LocalizedStringKey) {
-        self.text = text
-    }
-
-    /// Apple Intelligence's orange, pink, purple, and blue.
-    private static let classicColors: [Color] = [
-        Color(light: (0.85, 0.36, 0.05), dark: (1.0, 0.62, 0.35)),  // orange
-        Color(light: (0.84, 0.17, 0.45), dark: (1.0, 0.5, 0.72)),   // pink
-        Color(light: (0.55, 0.25, 0.85), dark: (0.76, 0.6, 1.0)),   // purple
-        Color(light: (0.15, 0.42, 0.9), dark: (0.45, 0.7, 1.0)),    // blue
-    ]
-
-    private static var colors: [Color] { classicColors }
-
-    var body: some View {
-        Text(text)
-            // The text keeps its layout; the colors are drawn over it and clipped to the letters.
-            .foregroundStyle(.clear)
-            .overlay {
-                GeometryReader { proxy in
-                    // Two copies of the colors side by side, slid one width to the left
-                    // and repeated, so the shimmer loops without a jump.
-                    LinearGradient(
-                        colors: Self.colors + Self.colors + [Self.colors[0]],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: proxy.size.width * 2)
-                    .offset(x: -proxy.size.width * phase)
-                }
-                .mask(Text(text))
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(text))
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 4.5).repeatForever(autoreverses: false)) {
-                    phase = 1
-                }
-            }
-    }
-}
-
-private extension Color {
-    /// A color with different RGB values in light and dark mode.
-    init(light: (Double, Double, Double), dark: (Double, Double, Double)) {
-        self.init(uiColor: UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
+        Label("On-Device AI", systemImage: "sparkles")
     }
 }
 
@@ -336,7 +335,7 @@ private struct ResetConfirmation: ViewModifier {
 
 /// The things Settings can put back to their defaults.
 private enum ResetOption: String, CaseIterable, Identifiable {
-    case categories, wordBank, settings, predictions, everything
+    case categories, wordBank, settings, predictions, predictionIntelligence, sentenceIntelligence, everything
 
     var id: Self { self }
 
@@ -346,6 +345,8 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .wordBank: "Reset Word Bank"
         case .settings: "Reset Settings"
         case .predictions: "Reset Learned Predictions"
+        case .predictionIntelligence: "Reset Prediction Intelligence"
+        case .sentenceIntelligence: "Reset Sentence Intelligence"
         case .everything: "Reset Everything"
         }
     }
@@ -356,6 +357,8 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .wordBank: "square.grid.2x2"
         case .settings: "slider.horizontal.3"
         case .predictions: "text.word.spacing"
+        case .predictionIntelligence: "sparkles"
+        case .sentenceIntelligence: "text.bubble"
         case .everything: "arrow.counterclockwise"
         }
     }
@@ -366,6 +369,8 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .wordBank: "Reset the word bank?"
         case .settings: "Reset all settings?"
         case .predictions: "Reset learned predictions?"
+        case .predictionIntelligence: "Reset Prediction Intelligence?"
+        case .sentenceIntelligence: "Reset Sentence Intelligence?"
         case .everything: "Reset everything to the app's defaults?"
         }
     }
@@ -388,6 +393,10 @@ private enum ResetOption: String, CaseIterable, Identifiable {
             "Everything in Customize (size, buttons, typing, speech, and feel) goes back to its default. Your words are kept."
         case .predictions:
             "The keyboard will forget the words and sentences it learned from you. This takes effect the next time the keyboard opens."
+        case .predictionIntelligence:
+            "Prediction Intelligence will forget the next-word choices it remembered for what you typed, and choose them fresh. Your learned words are kept. This takes effect the next time the keyboard opens."
+        case .sentenceIntelligence:
+            "Sentence Intelligence will forget the sentences it learned your way of writing from. Your learned words are kept. This takes effect the next time the keyboard opens."
         case .everything:
             "Your custom categories, words, phrases, settings, and learned predictions will all be removed."
         }

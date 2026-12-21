@@ -56,9 +56,32 @@ nonisolated struct MorePictogramPack: Decodable, Identifiable {
 }
 
 extension WordBank {
-    /// Every word and phrase in the bank, lowercased, for checking what's already added.
-    var allTexts: Set<String> {
-        Set((categories.flatMap(\.words) + phrases).map { $0.text.lowercased() })
+    /// What's already in the bank, for checking which download words are added. A word
+    /// counts as added if its pictogram is in the bank, or the same word is already in the
+    /// category it would go to. The same word in another category doesn't count: words can
+    /// mean different things in different places (fish to eat, fish the animal).
+    struct DownloadedIndex {
+        fileprivate var pictogramIDs: Set<Int> = []
+        fileprivate var textsByCategory: [String: Set<String>] = [:]
+
+        func contains(_ entry: MorePictogramPack.Entry, inPackNamed packName: String) -> Bool {
+            pictogramIDs.contains(entry.pictogramID)
+                || textsByCategory[packName.lowercased()]?.contains(entry.text.lowercased()) == true
+        }
+    }
+
+    var downloadedIndex: DownloadedIndex {
+        var index = DownloadedIndex()
+        for category in categories {
+            index.textsByCategory[category.name.lowercased(), default: []]
+                .formUnion(category.words.map { $0.text.lowercased() })
+            for word in category.words {
+                if let id = Pictograms.resolvedID(text: word.text, chosenID: word.pictogramID) {
+                    index.pictogramIDs.insert(id)
+                }
+            }
+        }
+        return index
     }
 }
 
@@ -90,10 +113,10 @@ final class PictogramPackDownloader {
 
     /// Downloads every word in `packs` that isn't in the word bank yet.
     func download(_ packs: [MorePictogramPack], title: String, into store: WordBankStore) {
-        let existing = store.bank.allTexts
+        let existing = store.bank.downloadedIndex
         let work = packs.flatMap { pack in
             pack.words
-                .filter { !existing.contains($0.text.lowercased()) }
+                .filter { !existing.contains($0, inPackNamed: pack.name) }
                 .map { (pack: pack, entry: $0) }
         }
         start(work, title: title, store: store)
@@ -190,9 +213,9 @@ struct MoreWordsView: View {
     private var downloader: PictogramPackDownloader { store.packDownloader }
 
     var body: some View {
-        let existing = store.bank.allTexts
+        let existing = store.bank.downloadedIndex
         let remaining = MorePictogramPack.all.map { pack in
-            (pack: pack, count: pack.words.count { !existing.contains($0.text.lowercased()) })
+            (pack: pack, count: pack.words.count { !existing.contains($0, inPackNamed: pack.name) })
         }
         let totalRemaining = remaining.reduce(0) { $0 + $1.count }
 
@@ -277,10 +300,10 @@ struct MoreWordsPackView: View {
     private var downloader: PictogramPackDownloader { store.packDownloader }
 
     var body: some View {
-        let existing = store.bank.allTexts
+        let existing = store.bank.downloadedIndex
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = query.isEmpty ? pack.words : pack.words.filter { $0.text.localizedStandardContains(query) }
-        let remaining = pack.words.count { !existing.contains($0.text.lowercased()) }
+        let remaining = pack.words.count { !existing.contains($0, inPackNamed: pack.name) }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -302,7 +325,7 @@ struct MoreWordsPackView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
                     ForEach(words) { entry in
-                        let isAdded = existing.contains(entry.text.lowercased())
+                        let isAdded = existing.contains(entry, inPackNamed: pack.name)
                         Button {
                             downloader.download(entry, from: pack, into: store)
                         } label: {

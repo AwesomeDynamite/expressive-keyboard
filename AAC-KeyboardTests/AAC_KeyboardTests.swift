@@ -294,14 +294,26 @@ struct BuiltInWordBankTests {
         #expect(customized.categories.contains { $0.name == "Numbers" })
     }
 
-    @Test func hasALargeVocabularyWithoutDuplicates() {
-        let words = WordBank.standard.categories.flatMap(\.words)
+    @Test func hasALargeVocabularyWithoutDuplicatesInACategory() {
+        let standard = WordBank.standard
+        let words = standard.categories.flatMap(\.words)
         #expect(words.count > 1_500)
-        // A few hand-picked core words (like "go") are deliberately in two categories;
-        // the ARASAAC topic words (which have no emoji) each appear only once.
-        let counts = Dictionary(words.map { ($0.text.lowercased(), 1) }, uniquingKeysWith: +)
-        let repeatedTopicWords = words.filter { $0.symbol.isEmpty && counts[$0.text.lowercased()] != 1 }
-        #expect(repeatedTopicWords.isEmpty, "Repeated: \(repeatedTopicWords.map(\.text))")
+        // Words may repeat across categories where the context needs them (fish to eat and
+        // fish the animal), but never twice in the same category.
+        for category in standard.categories {
+            let texts = category.words.map { $0.text.lowercased() }
+            #expect(Set(texts).count == texts.count, "Repeated in \(category.name)")
+        }
+        #expect(WordBank.builtInRepeatedWords.contains("fish"))
+    }
+
+    @Test func repeatedWordsWithAnotherMeaningHaveTheirOwnPicture() throws {
+        let standard = WordBank.standard
+        let food = try #require(standard.categories.first { $0.name == "Food" }?.words.first { $0.text == "orange" })
+        let color = try #require(standard.categories.first { $0.name == "Colors" }?.words.first { $0.text == "orange" })
+        let foodPicture = Pictograms.resolvedID(text: food.text, chosenID: food.pictogramID)
+        let colorPicture = Pictograms.resolvedID(text: color.text, chosenID: color.pictogramID)
+        #expect(foodPicture != nil && colorPicture != nil && foodPicture != colorPicture)
     }
 
     @Test func olderBanksAreReorderedAndKeepTheirOwnWords() throws {
@@ -322,13 +334,15 @@ struct BuiltInWordBankTests {
         #expect(bank.builtInVersion == WordBank.currentBuiltInVersion)
     }
 
-    @Test func downloadPacksDontRepeatBuiltInWords() {
-        let builtIn = WordBank.standard.allTexts
+    @Test func downloadPacksDontRepeatBuiltInWordsInTheSameCategory() {
+        let builtIn = WordBank.standard.downloadedIndex
         let packs = MorePictogramPack.all
         #expect(packs.count > 10)
         let packWords = packs.flatMap(\.words)
-        #expect(packWords.count > 5_000)
-        #expect(packWords.allSatisfy { !builtIn.contains($0.text.lowercased()) })
+        #expect(packWords.count > 7_000)
+        for pack in packs {
+            #expect(pack.words.allSatisfy { !builtIn.contains($0, inPackNamed: pack.name) }, "\(pack.name)")
+        }
     }
 
     @Test @MainActor func addingDownloadedWordsSkipsDuplicates() throws {
