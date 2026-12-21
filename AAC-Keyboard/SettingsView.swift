@@ -15,6 +15,10 @@ struct SettingsView: View {
 
     @Environment(WordBankStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether this device supports Apple Intelligence, checked again when the app comes
+    /// back (the person may have turned it on in the Settings app).
+    @State private var aiStatus = PredictionRanker.status
 
     @State private var isImporting = false
     /// A word bank read from a file, waiting for the person to choose Add or Replace.
@@ -75,6 +79,8 @@ struct SettingsView: View {
                     Text("Walks through adding Expressive Keyboard and turning on Full Access again.")
                 }
 
+                AppleIntelligenceSection(status: aiStatus)
+
                 Section {
                     LabeledContent("Language", value: store.settings.language.displayName)
                     if let url = Feedback.emailURL(for: .feature) {
@@ -119,6 +125,9 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             // Beside the iPad sidebar, keep the title on the button line to save space at the top.
             .toolbarTitleDisplayMode(horizontalSizeClass == .regular ? .inlineLarge : .automatic)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { aiStatus = PredictionRanker.status }
+            }
             .fullScreenCover(isPresented: $isShowingSetupGuide) {
                 OnboardingView { isShowingSetupGuide = false }
             }
@@ -151,6 +160,72 @@ struct SettingsView: View {
         case .predictions: store.resetPredictions()
         case .everything: store.resetEverything()
         }
+    }
+}
+
+/// Apple Intelligence Features: Prediction Intelligence, unavailable (and explained) on
+/// devices that don't support Apple Intelligence.
+private struct AppleIntelligenceSection: View {
+    let status: PredictionRanker.Status
+
+    @Environment(WordBankStore.self) private var store
+
+    private var isAvailable: Bool { status == .available }
+
+    var body: some View {
+        @Bindable var store = store
+        Section {
+            Toggle(isOn: $store.settings.useAppleIntelligence) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Prediction Intelligence")
+                        .font(.headline)
+                        .foregroundStyle(isAvailable ? AnyShapeStyle(LinearGradient.appleIntelligence) : AnyShapeStyle(.secondary))
+                    Text("Uses Apple Intelligence to understand the whole sentence and pick the most natural next words. The standard engine uses grammar rules and the words you've used, and works on every device.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!isAvailable || !store.settings.showPredictions)
+            .accessibilityIdentifier("predictionIntelligenceToggle")
+        } header: {
+            Label("Apple Intelligence Features", systemImage: "sparkles")
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                if isAvailable {
+                    Text("Runs on this device. Nothing is sent anywhere.")
+                } else {
+                    Text(status.explanation)
+                }
+                Text("More Apple Intelligence features coming soon.")
+            }
+        }
+    }
+}
+
+private extension ShapeStyle where Self == LinearGradient {
+    /// The Apple Intelligence rainbow, darker in light mode and lighter in dark mode so the
+    /// text stays readable.
+    static var appleIntelligence: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(light: (0.85, 0.36, 0.05), dark: (1.0, 0.62, 0.35)),  // orange
+                Color(light: (0.84, 0.17, 0.45), dark: (1.0, 0.5, 0.72)),   // pink
+                Color(light: (0.55, 0.25, 0.85), dark: (0.76, 0.6, 1.0)),   // purple
+                Color(light: (0.15, 0.42, 0.9), dark: (0.45, 0.7, 1.0)),    // blue
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+}
+
+private extension Color {
+    /// A color with different RGB values in light and dark mode.
+    init(light: (Double, Double, Double), dark: (Double, Double, Double)) {
+        self.init(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
     }
 }
 

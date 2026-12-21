@@ -121,7 +121,7 @@ extension PictogramView {
     }
 }
 
-extension AACWord {
+nonisolated extension AACWord {
     /// The pictogram this word shows, if any.
     var resolvedPictogramID: Int? {
         Pictograms.resolvedID(text: text, chosenID: pictogramID)

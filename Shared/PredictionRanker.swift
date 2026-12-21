@@ -32,11 +32,11 @@ enum PredictionRanker {
             case .available:
                 "Apple Intelligence picks the most natural next words, right on this device."
             case .notSupported:
-                "This device doesn't support Apple Intelligence, so predictions use the built-in engine, which works on every device."
+                "Prediction Intelligence isn't available because this device doesn't support Apple Intelligence. Predictions use the standard engine."
             case .turnedOff:
-                "Turn on Apple Intelligence in the Settings app to use it here. Until then, predictions use the built-in engine."
+                "Turn on Apple Intelligence in the Settings app to use Prediction Intelligence. Until then, predictions use the standard engine."
             case .notReady:
-                "Apple Intelligence is getting ready on this device. Until then, predictions use the built-in engine."
+                "Apple Intelligence is getting ready on this device. Until then, predictions use the standard engine."
             }
         }
     }
@@ -107,7 +107,7 @@ private enum ModelRanker {
         let response = try await session.respond(
             to: prompt,
             generating: NextWords.self,
-            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 60)
+            options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60)
         )
         // Keep only real choices, in the model's order.
         let allowed = Set(candidates.map { $0.lowercased() })

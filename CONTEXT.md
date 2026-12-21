@@ -88,7 +88,7 @@ The Xcode project file is `AAC-Keyboard.xcodeproj` (JSON-format `project.xcproj`
   - `WordPredictor`: n-grams learned from taps, plus `learnSentence` at `. ? !`, Return, or when the field empties (message sent). Skips password, email, URL, number and phone fields (`canLearnSentences` in `KeyboardViewController`) and non-word tokens.
   - `PredictionGrammar`: rules for subject–verb agreement ("he wants", "I am"), plain verbs after to/can, nouns after a/the, a/an. Makes -s verb forms that keep the base word's picture.
   - Knowledge: more built-in patterns, time-of-day greetings and meals, common words outside the bank, and iOS's supplementary lexicon (contact names, text replacements; memory only).
-  - `PredictionRanker`: optional Apple Intelligence (FoundationModels, iOS 26+) reorders the top 12 candidates. Applied only if it answers within 0.7 s and the text hasn't changed. `PredictionRanker.status` checks device support; Customize › Prediction Engine shows the toggle (`useAppleIntelligence`) and why it's unavailable. Devices without it use the built-in engine.
+  - `PredictionRanker`: optional Apple Intelligence (FoundationModels, iOS 26+) reorders the top 12 candidates. Applied only if it answers within 0.7 s and the text hasn't changed. `PredictionRanker.status` checks device support; Settings › Apple Intelligence Features shows the Prediction Intelligence toggle (`useAppleIntelligence`, rainbow title), disabled with an explanation when unsupported. Devices without it use the built-in engine.
 
 ## Testing
 

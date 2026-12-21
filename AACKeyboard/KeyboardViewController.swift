@@ -220,7 +220,7 @@ class KeyboardViewController: UIInputViewController {
                   (textDocumentProxy.documentContextBeforeInput ?? "") == context,
                   state.suggestions == shown else { return }
             let byText = Dictionary(candidates.map { ($0.text.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-            var words = ranked.compactMap { byText[$0.lowercased()] ?? predictor.word(forSuggestion: $0, in: state.bank) }
+            var words = ranked.compactMap { byText[$0.lowercased()] ?? self.predictor.word(forSuggestion: $0, in: self.state.bank) }
             // Fill any empty places with the predictor's own picks.
             for word in shown where words.count < shown.count && !words.contains(where: { $0.text.lowercased() == word.text.lowercased() }) {
                 words.append(word)

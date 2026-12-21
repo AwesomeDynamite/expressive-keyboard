@@ -12,10 +12,6 @@ import AVFoundation
 struct CustomizeView: View {
     @Environment(WordBankStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
-    /// Whether this device supports Apple Intelligence, checked again when the app comes
-    /// back (the person may have turned it on in Settings).
-    @State private var aiStatus = PredictionRanker.status
 
     @State private var synthesizer = AVSpeechSynthesizer()
     /// Kept across updates so the preview stays on the page you picked (like the 123 page)
@@ -60,9 +56,6 @@ struct CustomizeView: View {
             .onChange(of: horizontalSizeClass, initial: true) { _, sizeClass in
                 // Show the iPad's hide keyboard key in the preview on iPad.
                 previewState.showsDismissKey = sizeClass == .regular
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { aiStatus = PredictionRanker.status }
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
@@ -149,15 +142,6 @@ struct CustomizeView: View {
                 Text("Suggests likely next words above the keyboard and learns from the words and sentences you type. Everything it learns stays on this device and is never uploaded.")
             }
 
-            Section {
-                Toggle("Use Apple Intelligence", isOn: $store.settings.useAppleIntelligence)
-                    .disabled(!store.settings.showPredictions || aiStatus != .available)
-                    .accessibilityIdentifier("appleIntelligenceToggle")
-            } header: {
-                Text("Prediction Engine")
-            } footer: {
-                Text(aiStatus.explanation)
-            }
 
             Section {
                 Toggle("Speak Words When Tapped", isOn: $store.settings.speakWords)

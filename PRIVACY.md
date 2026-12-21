@@ -22,7 +22,7 @@ The keyboard suggests the words you're likely to use next. Everything below happ
 - **What it never learns from.** Password, email address, web address, phone number, number, and credit card fields. Numbers and email or web addresses are skipped everywhere.
 - **Contact names and text replacements.** iOS gives every keyboard a list of your contacts' names and the text replacements you set up in Settings, so it can suggest them. Expressive Keyboard reads this list on your device, keeps it only in memory while the keyboard is open, and never saves or sends it.
 - **Grammar and everyday words.** Built-in rules and word lists help suggestions make correct sentences. They run on your device and need no internet.
-- **Apple Intelligence (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. You can turn it off in **Customize › Prediction Engine**. On devices without Apple Intelligence, or when it's off, the built-in engine is used.
+- **Apple Intelligence (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. This is **Prediction Intelligence** in **Settings › Apple Intelligence Features**, and you can turn it off there. On devices without Apple Intelligence, or when it's off, the standard engine is used.
 - **Turning it off or erasing it.** Turn off **Predict Next Word** in **Customize**, or erase what the keyboard learned with **Settings › Reset Learned Predictions**.
 
 ## Agreeing to this policy
