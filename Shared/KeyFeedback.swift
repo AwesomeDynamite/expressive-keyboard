@@ -52,10 +52,10 @@ extension View {
 }
 
 /// The keyboard's button style for word tiles, phrases, sentences, symbols, and category
-/// chips: plays key feedback on press, swells while held, and always gives a quick bounce
-/// when the key is used. (Inside a scroll view a fast tap never shows as "pressed", so the
-/// bounce is what makes every tap visibly move the glass.) With Reduce Motion the key only
-/// brightens and dims.
+/// chips: plays key feedback on press and smoothly swells while held, then settles back.
+/// Inside a scroll view a fast tap never shows as "pressed", so a tap that wasn't seen gets
+/// one smooth pulse instead, and every tap visibly moves the glass exactly once. With
+/// Reduce Motion the key only brightens and dims.
 struct KeyboardKeyButtonStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         KeyboardKeyBounce(configuration: configuration)
@@ -64,27 +64,30 @@ struct KeyboardKeyButtonStyle: PrimitiveButtonStyle {
 
 private struct KeyboardKeyBounce: View {
     let configuration: PrimitiveButtonStyleConfiguration
-    /// Goes up by one with every use, starting the bounce.
-    @State private var uses = 0
+    /// Goes up by one with every tap that wasn't seen as a press, starting the pulse.
+    @State private var unseenTaps = 0
+    /// Whether this tap showed as pressed, so it already swelled and needs no pulse.
+    @State private var sawPress = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // How much the key grows in its bounce (none with Reduce Motion).
-        let swell = reduceMotion ? 0.0 : 0.07
+        // How much the key grows in its pulse (none with Reduce Motion).
+        let swell = reduceMotion ? 0.0 : 0.05
         Button {
-            uses += 1
+            if !sawPress { unseenTaps += 1 }
+            sawPress = false
             configuration.trigger()
         } label: {
             configuration.label
         }
-        .buttonStyle(KeyboardKeyPressStyle())
-        .keyframeAnimator(initialValue: 0.0, trigger: uses) { content, pulse in
+        .buttonStyle(KeyboardKeyPressStyle(sawPress: $sawPress))
+        .keyframeAnimator(initialValue: 0.0, trigger: unseenTaps) { content, pulse in
             content
                 .scaleEffect(1 + swell * pulse)
-                .brightness(0.1 * pulse)
+                .brightness(0.08 * pulse)
         } keyframes: { _ in
-            CubicKeyframe(1, duration: 0.08)
-            SpringKeyframe(0, duration: 0.32, spring: .bouncy)
+            SpringKeyframe(1, duration: 0.12, spring: .smooth(duration: 0.12))
+            SpringKeyframe(0, duration: 0.3, spring: .smooth(duration: 0.3))
         }
     }
 }
@@ -92,26 +95,33 @@ private struct KeyboardKeyBounce: View {
 /// While a key is held down it swells and brightens like Liquid Glass, then springs back.
 /// (The tiles' glass isn't interactive itself; see `WordTile.isInteractive`.)
 private struct KeyboardKeyPressStyle: ButtonStyle {
+    @Binding var sawPress: Bool
+
     func makeBody(configuration: Configuration) -> some View {
-        KeyboardKeyPressEffect(configuration: configuration)
+        KeyboardKeyPressEffect(configuration: configuration, sawPress: $sawPress)
     }
 }
 
 private struct KeyboardKeyPressEffect: View {
     let configuration: ButtonStyleConfiguration
+    @Binding var sawPress: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isPressed = configuration.isPressed
         configuration.label
-            .scaleEffect(isPressed && !reduceMotion ? 1.06 : 1)
+            .scaleEffect(isPressed && !reduceMotion ? 1.05 : 1)
             .brightness(isPressed ? 0.08 : 0)
             .opacity(isPressed && reduceMotion ? 0.75 : 1)
+            // Smooth springs both ways (no overshoot), so it eases out and settles back.
             .animation(
-                reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.28, dampingFraction: isPressed ? 0.8 : 0.5),
+                reduceMotion ? .easeOut(duration: 0.1) : .smooth(duration: isPressed ? 0.18 : 0.32),
                 value: isPressed
             )
             .keyPressFeedback(isPressed: isPressed)
+            .onChange(of: isPressed) { _, pressed in
+                if pressed { sawPress = true }
+            }
     }
 }
 
@@ -142,7 +152,7 @@ private struct HoldToSelectKey: View {
     @Environment(\.keyFeedback) private var feedback
 
     var body: some View {
-        let swell = reduceMotion ? 0.0 : 0.07
+        let swell = reduceMotion ? 0.0 : 0.05
         configuration.label
             .overlay {
                 GeometryReader { proxy in
@@ -161,8 +171,8 @@ private struct HoldToSelectKey: View {
                     .scaleEffect(1 + swell * pulse)
                     .brightness(0.1 * pulse)
             } keyframes: { _ in
-                CubicKeyframe(1, duration: 0.08)
-                SpringKeyframe(0, duration: 0.32, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.12, spring: .smooth(duration: 0.12))
+                SpringKeyframe(0, duration: 0.3, spring: .smooth(duration: 0.3))
             }
             .onLongPressGesture(minimumDuration: duration, maximumDistance: 12) {
                 feedback.play(.standard)

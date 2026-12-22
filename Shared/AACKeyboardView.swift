@@ -315,8 +315,10 @@ struct AACKeyboardView: View {
             .padding(.trailing, 14)
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
+            // Not interactive glass: the key style already moves it, and both together
+            // made a double bounce.
             .adaptiveGlass(
-                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
+                isSelected ? .regular.tint(.selectedChip) : .regular,
                 in: .capsule
             )
             // A taller invisible tap area (44 pt), reaching into the gaps above and below.
@@ -395,8 +397,10 @@ struct AACKeyboardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
+            // Not interactive glass: the key style already moves it, and both together
+            // made a double bounce.
             .adaptiveGlass(
-                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
+                isSelected ? .regular.tint(.selectedChip) : .regular,
                 in: .capsule
             )
             // The whole bubble glows while Sentence Intelligence has sentences ready.
