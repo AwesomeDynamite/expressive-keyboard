@@ -52,27 +52,59 @@ enum IntelligenceFeatures {
     }
 
     /// Phrase ideas for `topic` (a list name, a word, or anything the person typed).
-    /// `existing` (phrases already saved or shown) are left out, so asking again gives new ideas.
-    static func phraseIdeas(about topic: String, avoiding existing: [String], count: Int = 8) async -> [PhraseIdea] {
+    /// `existing` (phrases already saved or shown) are left out, so asking again gives new
+    /// ideas. `round` (0 for the first batch, then 1, 2, …) turns each "More Ideas" batch
+    /// toward a different kind of phrase about the same topic, so it keeps finding new ones.
+    static func phraseIdeas(about topic: String, avoiding existing: [String], count: Int = 8, round: Int = 0) async -> [PhraseIdea] {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *), PredictionRanker.isSupported {
-            let recent = Array(existing.suffix(30))
-            let ideas = await withTimeout(.seconds(20), { try await Model.phrases(about: topic, avoiding: recent, count: count) }) ?? []
-            let taken = Set(existing.map { $0.lowercased() })
-            var seen: Set<String> = []
-            return ideas.compactMap { idea -> PhraseIdea? in
-                let text = clean(idea.text)
-                guard !text.isEmpty, text.count <= 80, !taken.contains(text.lowercased()),
-                      seen.insert(text.lowercased()).inserted else { return nil }
-                let emoji = idea.emoji.trimmingCharacters(in: .whitespacesAndNewlines)
-                return PhraseIdea(text: text, emoji: emoji.isEmpty || emoji.count > 2 ? "💬" : emoji)
+            // Phrases already saved or shown count as taken even if their capitals,
+            // punctuation, or spacing differ ("Can I have a drink?" = "can I have a drink").
+            var taken = Set(existing.map(phraseKey))
+            var results: [PhraseIdea] = []
+            // If most of a batch repeats earlier ideas, try once more from another angle.
+            for attempt in 0..<2 where results.count < count / 2 + 1 {
+                let avoid = Array(existing.suffix(60)) + results.map(\.text)
+                let angle = phraseAngles[(round + attempt * 3) % phraseAngles.count]
+                let ideas = await withTimeout(.seconds(20), {
+                    try await Model.phrases(about: topic, angle: round == 0 && attempt == 0 ? nil : angle, avoiding: avoid, count: count + 4)
+                }) ?? []
+                for idea in ideas where results.count < count {
+                    let text = clean(idea.text)
+                    guard !text.isEmpty, text.count <= 80, taken.insert(phraseKey(text)).inserted else { continue }
+                    let emoji = idea.emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+                    results.append(PhraseIdea(text: text, emoji: emoji.isEmpty || emoji.count > 2 ? "💬" : emoji))
+                }
             }
+            return results
         }
         #endif
         return []
     }
 
+    /// Kinds of phrases each new batch leans toward, so more ideas about the same topic
+    /// aren't the same ideas again.
+    private static let phraseAngles = [
+        "questions to ask other people",
+        "feelings, likes, and dislikes",
+        "asking for things and saying what is needed",
+        "opinions, jokes, and reactions in a conversation",
+        "polite and friendly things to say",
+        "telling someone about it and sharing news",
+        "making plans and choices",
+    ]
+
     // MARK: - Helpers
+
+    /// A phrase's words without capitals, accents, punctuation, or extra spaces, so two
+    /// ways of writing the same phrase match.
+    static func phraseKey(_ text: String) -> String {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let kept = folded.unicodeScalars.filter { !CharacterSet.punctuationCharacters.contains($0) && !CharacterSet.symbols.contains($0) }
+        return String(String.UnicodeScalarView(kept))
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
 
     private static func clean(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -183,7 +215,7 @@ private enum Model {
         return response.content.sentences
     }
 
-    static func phrases(about topic: String, avoiding existing: [String], count: Int) async throws -> [GeneratedPhrase] {
+    static func phrases(about topic: String, angle: String?, avoiding existing: [String], count: Int) async throws -> [GeneratedPhrase] {
         let session = LanguageModelSession(instructions: """
             You help build a phrase board for a person who communicates with an AAC device. \
             They are an older child, teen, or adult with their own opinions, so write the way \
@@ -196,13 +228,16 @@ private enum Model {
         var prompt = topic.isEmpty
             ? "Suggest \(count) useful phrases for everyday conversations at home, school, and with friends."
             : "Suggest \(count) useful phrases someone would say about or with \"\(topic)\" in real conversations."
+        if let angle {
+            prompt += "\nThis time, focus on \(angle), still about the topic."
+        }
         if !existing.isEmpty {
-            prompt += "\nDon't repeat these: " + existing.joined(separator: "; ")
+            prompt += "\nThese were already suggested, so write new, different ones (not rewordings): " + existing.joined(separator: "; ")
         }
         let response = try await session.respond(
             to: prompt,
             generating: GeneratedPhrases.self,
-            options: GenerationOptions(temperature: 0.9, maximumResponseTokens: 600)
+            options: GenerationOptions(temperature: 1.0, maximumResponseTokens: 800)
         )
         return Array(response.content.phrases.prefix(count))
     }

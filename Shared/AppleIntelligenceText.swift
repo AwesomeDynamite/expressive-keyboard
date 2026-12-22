@@ -14,19 +14,23 @@ struct AppleIntelligenceText: View {
     let text: Text
     /// How long to shimmer before turning into normal text, or nil to shimmer the whole time.
     var shimmerDuration: Duration?
+    /// Seconds for the colors to cross the text once. Lower is faster.
+    var cycle: Double = 4.5
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isShimmering = true
 
-    init(_ key: LocalizedStringKey, shimmerDuration: Duration? = nil) {
+    init(_ key: LocalizedStringKey, shimmerDuration: Duration? = nil, cycle: Double = 4.5) {
         self.text = Text(key)
         self.shimmerDuration = shimmerDuration
+        self.cycle = cycle
     }
 
     /// Any text, such as a symbol: `Text(Image(systemName: "sparkles"))`.
-    init(text: Text, shimmerDuration: Duration? = nil) {
+    init(text: Text, shimmerDuration: Duration? = nil, cycle: Double = 4.5) {
         self.text = text
         self.shimmerDuration = shimmerDuration
+        self.cycle = cycle
     }
 
     /// For text that isn't translated, like a generated suggestion.
@@ -53,7 +57,7 @@ struct AppleIntelligenceText: View {
                     // With Reduce Motion the colors stay still (the clock is paused).
                     TimelineView(.animation(paused: reduceMotion)) { timeline in
                         let phase = reduceMotion ? 0 : CGFloat(
-                            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5) / 4.5
+                            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
                         )
                         GeometryReader { proxy in
                             // Two copies of the colors side by side, slid one width to the left

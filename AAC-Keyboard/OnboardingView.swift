@@ -199,7 +199,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Text("Some features are in beta. You can change them any time in Settings › On-Device AI.")
+            Text("Some features may generate unexpected results. You can change them any time in Settings › On-Device AI.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

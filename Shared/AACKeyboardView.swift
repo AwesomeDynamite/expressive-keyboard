@@ -157,9 +157,9 @@ struct AACKeyboardView: View {
         }
         .padding(.horizontal, spacing)
         .padding(.bottom, spacing)
-        // The suggestion bar's words already sit inside a tall tap area, so the top needs
-        // almost no extra padding (the system keyboard's predictions sit right at the top too).
-        .padding(.top, showsSuggestionBar ? 3 : spacing)
+        // The suggestion bar's tap areas reach right up to the top edge of the keyboard
+        // (like the system keyboard's predictions), so it needs no padding above it.
+        .padding(.top, showsSuggestionBar ? 0 : spacing)
         // The keyboard has no toolbars for content to scroll under, so the system's
         // Liquid Glass scroll edge blur only smears the category chips and tiles.
         .adaptiveScrollEdgeEffectHidden()
@@ -191,9 +191,10 @@ struct AACKeyboardView: View {
         state.settings.showPredictions
     }
 
-    /// Height of the suggestion bar: tall enough for a pictogram people can make out, and
-    /// the standard 44 pt tap target.
-    private static let suggestionBarHeight: CGFloat = 44
+    /// Height of the suggestion bar, from the top edge of the keyboard: tall enough for a
+    /// pictogram people can make out, and more than the standard 44 pt tap target. Every
+    /// slot's tap area is the full height and a full third of the width.
+    private static let suggestionBarHeight: CGFloat = 48
 
     /// QuickType-style row of predicted words, styled like the system keyboard: plain centered
     /// words separated by thin dividers, with no button backgrounds. Tapping one inserts it
@@ -230,6 +231,7 @@ struct AACKeyboardView: View {
                 }
             }
         }
+        .frame(height: Self.suggestionBarHeight)
     }
 
     /// How many places the suggestion bar has.
@@ -251,7 +253,8 @@ struct AACKeyboardView: View {
             .font(.body)
             .foregroundStyle(.primary)
             .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
+            // The whole slot, edge to edge and top to bottom, is the tap area.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
         }
         .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 8, fallback: SuggestionButtonStyle())
@@ -433,13 +436,11 @@ struct AACKeyboardView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
                     intelligenceHeader("Phrase Intelligence")
-                    Text("Your predicted words show here.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
                     if state.isRankingSuggestions {
                         // Apple Intelligence is choosing: one glowing panel where the words will go.
                         IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
@@ -823,9 +824,12 @@ enum KeyboardSymbols {
 private struct SuggestionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            // The highlight fills the slot, showing how big the tap area is.
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : 0))
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 2)
             )
             .keyPressFeedback(isPressed: configuration.isPressed)
     }

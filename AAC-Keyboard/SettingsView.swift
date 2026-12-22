@@ -245,7 +245,7 @@ private struct AppleIntelligenceSection: View {
                     if !isAvailable {
                         Text(status.explanation)
                     }
-                    Text("Some of these features are in beta. They run privately on your device using Apple Intelligence, and nothing is sent anywhere. Suggestions shimmer briefly when generated.")
+                    Text("They run privately on your device using Apple Intelligence, and nothing is sent anywhere. Suggestions shimmer briefly when generated.")
                     Text("Suggest more On-Device AI features! Open to suggestions.")
                 }
             }

@@ -2,10 +2,10 @@
 //  PhrasePlayground.swift
 //  AAC-Keyboard
 //
-//  Phrase Playground (beta), an On-Device AI feature that works like Image Playground,
-//  but for phrases. Tap Generate Ideas and phrase cards fade in one by one, each with a
-//  picture. Pick as many as you like (they collect in a tray at the top, where any can be
-//  let go). Each new topic starts fresh, like a new chat; scroll to the end for more ideas
+//  Phrase Playground, an On-Device AI feature that works like Image Playground,
+//  but for phrases. Tap Generate Ideas and Liquid Glass phrase cards fade in one by one,
+//  each with a picture. Tap as many as you like to pick them (a checkmark shows; the Add
+//  button counts them). Each new topic starts fresh, like a new chat; More Ideas adds more
 //  on the same topic. Add saves the picked phrases, which can be edited later.
 //
 //  Shown only on devices where Apple Intelligence can be used, and only when the feature
@@ -30,9 +30,13 @@ struct PhrasePlaygroundView: View {
     @State private var subject = ""
     /// Ideas that have arrived and are shown (the rest fade in one by one).
     @State private var revealedCount = 0
+    /// Placeholder cards waiting after the shown ideas, each fading into an idea as it's ready.
+    @State private var placeholderCount = 0
     @State private var isGenerating = false
     /// Changes with every new topic, so the list scrolls back to the top.
     @State private var round = 0
+    /// How many batches this topic has had, so each More Ideas round tries a new angle.
+    @State private var topicBatch = 0
     /// Counts new topics (each one scrolls back to the top).
     @State private var topicCount = 0
     @State private var didFindNothing = false
@@ -58,11 +62,7 @@ struct PhrasePlaygroundView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         Color.clear.frame(height: 0).id("top")
-                        if !kept.isEmpty {
-                            keptTray
-                                .modifier(BesideFold(fold: verticalFold))
-                        }
-                        if ideas.isEmpty && !isGenerating {
+                        if ideas.isEmpty && !isGenerating && placeholderCount == 0 {
                             welcome
                                 .modifier(BesideFold(fold: verticalFold))
                         } else {
@@ -84,15 +84,15 @@ struct PhrasePlaygroundView: View {
             } action: { fold in
                 verticalFold = fold
             }
-            .background(Color(.systemGroupedBackground))
-            // While ideas are being made, the screen's edge glows like Siri.
-            .overlay {
-                if isGenerating {
-                    IntelligenceEdgeGlow()
-                        .transition(.opacity)
+            // While ideas are being made, soft On-Device AI colors drift behind the whole page.
+            .background {
+                ZStack {
+                    Color(.systemGroupedBackground)
+                    // Fades in and slowly fades back out, instead of appearing and vanishing.
+                    IntelligenceBackgroundGlow(isActive: isGenerating)
                 }
+                .ignoresSafeArea()
             }
-            .animation(.easeInOut(duration: 0.4), value: isGenerating)
             .safeAreaInset(edge: .bottom) { promptBar }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -179,38 +179,6 @@ struct PhrasePlaygroundView: View {
         .padding(.top, 40)
     }
 
-    /// The phrases picked so far. Each can be let go with its x. (The Add button shows how many.)
-    private var keptTray: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(kept) { idea in
-                        HStack(spacing: 6) {
-                            Text(idea.emoji)
-                                .accessibilityHidden(true)
-                            Text(idea.text)
-                                .lineLimit(1)
-                            Button("Remove", systemImage: "xmark.circle.fill") {
-                                withAnimation(.snappy) { kept.removeAll { $0.id == idea.id } }
-                            }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Remove \(idea.text)")
-                        }
-                        .font(.subheadline)
-                        .padding(.leading, 12)
-                        .padding(.trailing, 6)
-                        .padding(.vertical, 8)
-                        .adaptiveGlass(.regular, in: .capsule)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .scrollIndicators(.hidden)
-        }
-    }
-
     /// Adaptive columns, or with the iPhone Duo folded like a book, two columns with the
     /// fold between them (the content is centered, so its middle is at the fold).
     private var gridColumns: [GridItem] {
@@ -229,23 +197,43 @@ struct PhrasePlaygroundView: View {
                     .modifier(BesideFold(fold: verticalFold))
             }
             LazyVGrid(columns: gridColumns, spacing: 12) {
-                // Cards appear in place one at a time: a gentle fade, without moving around.
                 ForEach(ideas.prefix(revealedCount)) { idea in
                     ideaCard(idea)
                         .transition(.opacity)
                 }
+                // Each idea has its own placeholder card, which slowly fades into the idea in
+                // the same place. (Placeholders are named by position so the rest stay put.)
+                ForEach(revealedCount..<(revealedCount + placeholderCount), id: \.self) { position in
+                    PhrasePlaceholderCard()
+                        .id("placeholder-\(position)")
+                        .transition(.opacity)
+                }
             }
-            if isGenerating {
-                // One glowing panel while ideas are on the way, instead of many moving bubbles.
-                IntelligenceGeneratingPanel(cornerRadius: 20)
-                    .frame(height: ideas.isEmpty ? 200 : 100)
-                    .transition(.opacity)
-            } else if !ideas.isEmpty, revealedCount == ideas.count, !didFindNothing {
-                // Scrolling to the end makes more ideas on the same topic.
-                // (Not after a round that found nothing, so it can't keep trying forever.)
-                Color.clear
-                    .frame(height: 1)
-                    .onAppear { generate(subject: subject) }
+            // More ideas only when asked, so scrolling never keeps generating on its own.
+            if !isGenerating, placeholderCount == 0, !ideas.isEmpty, !didFindNothing {
+                Button {
+                    generate(subject: subject)
+                } label: {
+                    // Shimmers the whole time, at a noticeable pace, so it's easy to spot.
+                    HStack(spacing: 6) {
+                        AppleIntelligenceText(text: Text(Image(systemName: "sparkles")), cycle: 2.2)
+                        AppleIntelligenceText("More Ideas", cycle: 2.2)
+                    }
+                    .font(.headline)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
+                }
+                .adaptiveGlassButtonStyle(prominent: false)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .accessibilityIdentifier("phrasePlaygroundMore")
+            } else if didFindNothing, !ideas.isEmpty {
+                Text("No more ideas for this topic. Try a different one below.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -273,7 +261,7 @@ struct PhrasePlaygroundView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 140)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+            .adaptiveGlass(.regular.interactive(), in: .rect(cornerRadius: 20))
             .overlay(alignment: .topTrailing) {
                 Image(systemName: isKept ? "checkmark.circle.fill" : "plus.circle")
                     .font(.title3)
@@ -318,11 +306,15 @@ struct PhrasePlaygroundView: View {
                 .foregroundStyle(.white)
                 .disabled(isGenerating)
             }
-            Text("On-Device AI can make mistakes, so check phrases before you add them. Some features are in beta.")
+            Text("On-Device AI can generate unexpected results, check phrases before you add them.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                // A background keeps it readable over the ideas scrolling underneath.
+                .adaptiveGlass(.regular, in: .rect(cornerRadius: 12))
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -337,20 +329,23 @@ struct PhrasePlaygroundView: View {
         prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Starts over with the typed topic, like a new chat: the earlier ideas go away (phrases
-    /// already picked stay in the tray), and the field clears for the next topic.
+    /// Starts over with the typed topic, like a new chat: the earlier ideas go away, but the
+    /// phrases already picked stay on screen at the top, still picked. The field clears for
+    /// the next topic.
     private func startNewTopic() {
         guard !isGenerating else { return }
         let topic = currentPrompt
-        ideas = []
-        revealedCount = 0
+        ideas = kept
+        revealedCount = kept.count
+        topicBatch = 0
+        placeholderCount = 0
         prompt = ""
         topicCount += 1
         generate(subject: topic)
     }
 
-    /// Makes a round of ideas about `subject` and adds them at the end. One glowing panel
-    /// shows while they're made, then the cards fade in one by one.
+    /// Makes a round of ideas about `subject` and adds them at the end. A placeholder card
+    /// waits for each one, then the ideas slowly fade in, one at a time.
     private func generate(subject: String) {
         guard !isGenerating else { return }
         isGenerating = true
@@ -358,16 +353,30 @@ struct PhrasePlaygroundView: View {
         self.subject = subject
         round += 1
         let thisRound = round
+        withAnimation(.easeInOut(duration: 0.4)) { placeholderCount = Self.batchSize }
         Task {
+            // Every saved phrase is passed so none comes back as an idea. The ones shown on
+            // screen go last, since only the newest are given to the model as examples.
             let avoid = store.bank.phrases.map(\.text) + ideas.map(\.text)
-            let newIdeas = await IntelligenceFeatures.phraseIdeas(about: subject, avoiding: avoid, count: Self.batchSize)
+            // Each More Ideas batch is about the same topic, from a new angle.
+            let batch = topicBatch
+            topicBatch += 1
+            let newIdeas = await IntelligenceFeatures.phraseIdeas(about: subject, avoiding: avoid, count: Self.batchSize, round: batch)
             guard thisRound == round else { return }
             ideas += newIdeas
-            withAnimation(.easeOut(duration: 0.25)) { isGenerating = false }
-            // A steady reveal: each card fades in about a quarter second after the last.
+            // Each placeholder slowly turns into its idea, a moment after the one before.
             while revealedCount < ideas.count, thisRound == round {
-                withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.45)) { revealedCount += 1 }
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 60 : 220))
+                withAnimation(.easeInOut(duration: reduceMotion ? 0.25 : 0.7)) {
+                    revealedCount += 1
+                    placeholderCount = max(0, placeholderCount - 1)
+                }
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 80 : 280))
+            }
+            guard thisRound == round else { return }
+            // Any placeholders left over (fewer ideas than expected) fade away.
+            withAnimation(.easeOut(duration: 0.4)) {
+                placeholderCount = 0
+                isGenerating = false
             }
             didFindNothing = newIdeas.isEmpty
         }
@@ -375,7 +384,9 @@ struct PhrasePlaygroundView: View {
 
     /// Saves the kept phrases. They can be edited later like any other phrase.
     private func addKept() {
-        for idea in kept where !store.containsPhrase(idea.text) {
+        // Skips any that are already saved, even written a little differently.
+        var saved = Set(store.bank.phrases.map { IntelligenceFeatures.phraseKey($0.text) })
+        for idea in kept where saved.insert(IntelligenceFeatures.phraseKey(idea.text)).inserted {
             store.addPhrase(AACWord(text: idea.text, symbol: idea.emoji, kind: .social))
         }
         dismiss()
@@ -398,36 +409,97 @@ private struct BesideFold: ViewModifier {
     }
 }
 
-/// The screen's edges glowing in the On-Device AI colors, like Siri, while ideas are being
-/// made. Still with Reduce Motion. Drawn at 30 frames a second and flattened into one layer
-/// so the blur stays cheap.
-struct IntelligenceEdgeGlow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
-            let turns = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate / 2.5
-            let gradient = AngularGradient(
-                colors: AppleIntelligenceText.colors + [AppleIntelligenceText.colors[0]],
-                center: .center,
-                angle: .degrees(turns.truncatingRemainder(dividingBy: 1) * 360)
-            )
-            let shape = RoundedRectangle(cornerRadius: 48, style: .continuous)
-            ZStack {
-                shape.strokeBorder(gradient, lineWidth: 18).blur(radius: 12)
-                shape.strokeBorder(gradient, lineWidth: 4).blur(radius: 2)
-            }
-            .drawingGroup()
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 #Preview {
     PhrasePlaygroundView()
         .environment(WordBankStore())
+}
+
+/// A Liquid Glass placeholder card where an idea is on its way, with a softly glowing white
+/// "Generating" and a shimmering sparkles icon. The page's moving colors show through the
+/// glass while ideas are made. Its animations are cheap
+/// (no per-frame redraw), so many can show at once. Still with Reduce Motion.
+private struct PhrasePlaceholderCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isBright = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 30, weight: .semibold))
+                .symbolEffect(.variableColor.iterative.reversing, options: .repeating, isActive: !reduceMotion)
+            Text("Generating")
+                .font(.headline)
+        }
+        .foregroundStyle(.white)
+        // The white glow behind the icon and text.
+        .shadow(color: .white.opacity(isBright ? 0.9 : 0.4), radius: isBright ? 8 : 4)
+        .frame(maxWidth: .infinity, minHeight: 140)
+        // A soft On-Device AI tint keeps the white text readable on bright backgrounds.
+        .adaptiveGlass(.regular.tint(AppleIntelligenceText.colors[2].opacity(colorScheme == .dark ? 0.3 : 0.5)), in: shape)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { isBright = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Generating")
+    }
+}
+
+/// Soft On-Device AI colors filling the whole page behind Phrase Playground while ideas are
+/// made: big blurred color clouds that drift around the page while the whole glow turns.
+/// Each cloud is drawn once and only moved, so it's cheap. It fades in and out slowly.
+/// Still (but colorful) with Reduce Motion.
+private struct IntelligenceBackgroundGlow: View {
+    var isActive: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isMoving = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let side = max(width, height) * 0.6
+            ZStack {
+                ForEach(Array(AppleIntelligenceText.colors.enumerated()), id: \.offset) { index, color in
+                    // Each color wanders between two places on the page at its own pace.
+                    let start = Self.spots[index % Self.spots.count]
+                    let end = Self.spots[(index + 2) % Self.spots.count]
+                    let spot = isMoving ? end : start
+                    Circle()
+                        .fill(color)
+                        .frame(width: side, height: side)
+                        // Room for the blur, so flattening it doesn't cut off its soft edge.
+                        .padding(200)
+                        .blur(radius: 90)
+                        .drawingGroup()
+                        .position(x: width * spot.x, y: height * spot.y)
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 3.5 + Double(index) * 0.9).repeatForever(autoreverses: true),
+                            value: isMoving
+                        )
+                }
+            }
+            .rotationEffect(.degrees(isMoving ? 360 : 0))
+            .animation(reduceMotion ? nil : .linear(duration: 9).repeatForever(autoreverses: false), value: isMoving)
+            .scaleEffect(1.2)
+        }
+        .opacity(isActive ? (colorScheme == .dark ? 0.5 : 0.32) : 0)
+        .animation(.easeInOut(duration: isActive ? 0.8 : 1.8), value: isActive)
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { isMoving = true }
+    }
+
+    /// Where the color clouds drift between, as fractions of the page.
+    private static let spots: [UnitPoint] = [
+        UnitPoint(x: 0.0, y: 0.1), UnitPoint(x: 1.0, y: 0.3),
+        UnitPoint(x: 0.9, y: 0.95), UnitPoint(x: 0.1, y: 0.7),
+    ]
 }
 
 /// The New Phrase (+) button. With Phrase Playground available it opens a little menu:
@@ -473,5 +545,23 @@ private struct ProminentIf: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+#Preview("Generating") {
+    ScrollView {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+            ForEach(0..<6, id: \.self) { _ in
+                PhrasePlaceholderCard()
+            }
+        }
+        .padding()
+    }
+    .background {
+        ZStack {
+            Color(.systemGroupedBackground)
+            IntelligenceBackgroundGlow(isActive: true)
+        }
+        .ignoresSafeArea()
     }
 }
