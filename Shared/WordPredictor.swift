@@ -242,6 +242,31 @@ nonisolated struct WordPredictor {
         return Self.deduplicated(rankedNextWords(for: context, bank: bank, index: index), excluding: context.tokens.last)
     }
 
+    /// The bar's next words and the candidates for On-Device AI, from one scoring pass.
+    struct NextWords {
+        var suggestions: [AACWord]
+        var candidates: [AACWord]
+    }
+
+    /// The same results as `suggestions(for:in:)` and `candidates(for:in:limit:)` when no
+    /// word is partly typed, worked out once instead of twice. It doesn't need the main
+    /// actor, so the keyboard runs it in the background and keys keep animating smoothly.
+    /// Returns nil when a word is partly typed (completions need the main actor).
+    func nextWords(for contextBefore: String, in bank: WordBank, candidateLimit: Int = 12) -> NextWords? {
+        let context = Self.parse(contextBefore)
+        guard context.partial.isEmpty else { return nil }
+        let index = Self.wordIndex(for: bank)
+        let ranked = rankedNextWords(for: context, bank: bank, index: index)
+        var seen: Set<String> = []
+        let candidates = ranked
+            .filter { seen.insert(Self.normalized($0.text)).inserted && Self.normalized($0.text) != context.tokens.last }
+            .prefix(candidateLimit)
+        return NextWords(
+            suggestions: Self.deduplicated(ranked, excluding: context.tokens.last),
+            candidates: Array(candidates)
+        )
+    }
+
     /// More candidates than the bar shows, best first, for Apple Intelligence to choose from.
     @MainActor
     func candidates(for contextBefore: String, in bank: WordBank, limit: Int = 12) -> [AACWord] {

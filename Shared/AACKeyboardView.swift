@@ -315,17 +315,16 @@ struct AACKeyboardView: View {
             .padding(.trailing, 14)
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
-            // Not interactive glass: the key style already moves it, and both together
-            // made a double bounce.
+            // Interactive Liquid Glass does the press animation itself (no custom bounce).
             .adaptiveGlass(
-                isSelected ? .regular.tint(.selectedChip) : .regular,
+                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
                 in: .capsule
             )
             // A taller invisible tap area (44 pt), reaching into the gaps above and below.
             .padding(.vertical, Self.chipHitSlop)
             .contentShape(.rect)
         }
-        .buttonStyle(KeyboardKeyButtonStyle())
+        .buttonStyle(KeyboardChipButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Text("\(category.symbol) \(category.name)")
@@ -375,7 +374,7 @@ struct AACKeyboardView: View {
                         .contentShape(.rect(cornerRadius: 12))
                     }
                     .id(suggestion.id)
-                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 12, fallback: KeyboardKeyButtonStyle())
+                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 12, fallback: KeyboardKeyButtonStyle(cornerRadius: 12))
                     .accessibilityLabel(suggestion.text)
                     .accessibilityHint("On-Device AI sentence. Replaces the words you typed.")
                     .accessibilityAddTraits(.isKeyboardKey)
@@ -397,10 +396,9 @@ struct AACKeyboardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
-            // Not interactive glass: the key style already moves it, and both together
-            // made a double bounce.
+            // Interactive Liquid Glass does the press animation itself (no custom bounce).
             .adaptiveGlass(
-                isSelected ? .regular.tint(.selectedChip) : .regular,
+                isSelected ? .regular.tint(.selectedChip).interactive() : .regular.interactive(),
                 in: .capsule
             )
             // The whole bubble glows while Sentence Intelligence has sentences ready.
@@ -411,7 +409,7 @@ struct AACKeyboardView: View {
             .padding(.vertical, Self.chipHitSlop)
             .contentShape(.rect)
         }
-        .buttonStyle(KeyboardKeyButtonStyle())
+        .buttonStyle(KeyboardChipButtonStyle())
         .accessibilityLabel("On-Device AI")
         .accessibilityValue(state.intelligentSuggestions.isEmpty ? "" : "Suggestions ready")
         .accessibilityHint("Shows full sentences and the words likely to come next")
@@ -458,7 +456,9 @@ struct AACKeyboardView: View {
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
                     } else {
-                        AdaptiveGlassContainer(spacing: spacing) {
+                        // No glass container: it draws all the glass itself, so a pressed key's glass
+                        // wouldn't grow together with its picture and words.
+                        Group {
                             LazyVGrid(columns: columns, spacing: spacing) {
                                 ForEach(state.intelligentWords) { word in
                                     Button(action: guarded { actions.insertWord(word) }) {
@@ -481,6 +481,7 @@ struct AACKeyboardView: View {
                         intelligenceSection("Sentence Intelligence", suggestions: state.intelligentSuggestions)
                     }
                 }
+                .background(ImmediateKeyTouches())
             }
             .scrollIndicators(.hidden)
         }
@@ -499,7 +500,9 @@ struct AACKeyboardView: View {
                             .foregroundStyle(.secondary)
                             .padding(.leading, 4)
                             .accessibilityAddTraits(.isHeader)
-                        AdaptiveGlassContainer(spacing: spacing) {
+                        // No glass container: it draws all the glass itself, so a pressed key's glass
+                        // wouldn't grow together with its picture and words.
+                        Group {
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(minimum: 40, maximum: 64), spacing: spacing)],
                                 spacing: spacing
@@ -513,7 +516,7 @@ struct AACKeyboardView: View {
                                             .adaptiveGlass(.regular, in: .rect(cornerRadius: 10))
                                             .contentShape(.rect(cornerRadius: 10))
                                     }
-                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle())
+                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle(cornerRadius: 10))
                                     .accessibilityLabel(KeyboardSymbols.spokenName(for: symbol))
                                     // VoiceOver treats these like typing keys (touch typing works).
                                     .accessibilityAddTraits(.isKeyboardKey)
@@ -525,6 +528,7 @@ struct AACKeyboardView: View {
                     }
                 }
             }
+            .background(ImmediateKeyTouches())
         }
         .scrollIndicators(.hidden)
     }
@@ -546,8 +550,12 @@ struct AACKeyboardView: View {
             let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
 
             ScrollView {
+                // Keys react the moment a finger lands (see ImmediateKeyTouches).
+                Group {
                 if let category = selectedCategory, !category.words.isEmpty {
-                    AdaptiveGlassContainer(spacing: spacing) {
+                    // No glass container: it draws all the glass itself, so a pressed key's glass
+                    // wouldn't grow together with its picture and words.
+                    Group {
                         LazyVGrid(columns: columns, spacing: spacing) {
                             ForEach(category.words) { word in
                                 Button(action: guarded { actions.insertWord(word) }) {
@@ -566,6 +574,8 @@ struct AACKeyboardView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 80)
                 }
+                }
+                .background(ImmediateKeyTouches())
             }
             .scrollIndicators(.hidden)
         }

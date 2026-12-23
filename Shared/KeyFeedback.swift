@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// What to play when a key is pressed.
 struct KeyFeedback {
@@ -51,77 +52,94 @@ extension View {
     }
 }
 
-/// The keyboard's button style for word tiles, phrases, sentences, symbols, and category
-/// chips: plays key feedback on press and smoothly swells while held, then settles back.
-/// Inside a scroll view a fast tap never shows as "pressed", so a tap that wasn't seen gets
-/// one smooth pulse instead, and every tap visibly moves the glass exactly once. With
-/// Reduce Motion the key only brightens and dims.
+/// The keyboard's button style for word tiles, phrases, sentences, and symbols, like the
+/// system keyboard: the key shades the moment a finger is on it, and every tap, however
+/// quick, plays one short grow-and-settle with the shade. Holding a key only shades it (it
+/// doesn't grow too), so a long press and a quick tap end the same way, with one motion.
+/// With Reduce Motion the key only shades.
 struct KeyboardKeyButtonStyle: PrimitiveButtonStyle {
+    /// The key's corner radius, so the shade matches its shape.
+    var cornerRadius: CGFloat = WordTile.cornerRadius
+
     func makeBody(configuration: Configuration) -> some View {
-        KeyboardKeyBounce(configuration: configuration)
+        KeyboardKeyBounce(configuration: configuration, cornerRadius: cornerRadius)
+    }
+}
+
+/// The system keyboard's key shade: darker in light mode and lighter in dark mode.
+/// `amount` runs from 0 (none) to 1 (full).
+private struct KeyFlash: ViewModifier {
+    var amount: Double
+    var cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(Color.primary.opacity(0.14 * amount))
+                .allowsHitTesting(false)
+        }
     }
 }
 
 private struct KeyboardKeyBounce: View {
     let configuration: PrimitiveButtonStyleConfiguration
-    /// Goes up by one with every tap that wasn't seen as a press, starting the pulse.
-    @State private var unseenTaps = 0
-    /// Whether this tap showed as pressed, so it already swelled and needs no pulse.
-    @State private var sawPress = false
+    let cornerRadius: CGFloat
+    /// Goes up by one with every tap, playing the tap animation. Nothing else decides
+    /// whether it plays, so no tap can be missed.
+    @State private var taps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // How much the key grows in its pulse (none with Reduce Motion).
-        let swell = reduceMotion ? 0.0 : 0.05
+        // How much the key grows (none with Reduce Motion).
+        let swell = reduceMotion ? 0.0 : 0.06
         Button {
-            if !sawPress { unseenTaps += 1 }
-            sawPress = false
+            taps += 1
             configuration.trigger()
         } label: {
+            // The whole key is the touch area, whatever is under the finger (picture, words,
+            // or empty glass).
             configuration.label
+                .contentShape(.rect(cornerRadius: cornerRadius))
         }
-        .buttonStyle(KeyboardKeyPressStyle(sawPress: $sawPress))
-        .keyframeAnimator(initialValue: 0.0, trigger: unseenTaps) { content, pulse in
+        .buttonStyle(KeyboardKeyPressStyle(cornerRadius: cornerRadius))
+        .contentShape(.rect(cornerRadius: cornerRadius))
+        .keyframeAnimator(initialValue: 0.0, trigger: taps) { content, pulse in
             content
+                .modifier(KeyFlash(amount: pulse, cornerRadius: cornerRadius))
                 .scaleEffect(1 + swell * pulse)
-                .brightness(0.08 * pulse)
         } keyframes: { _ in
-            SpringKeyframe(1, duration: 0.12, spring: .smooth(duration: 0.12))
-            SpringKeyframe(0, duration: 0.3, spring: .smooth(duration: 0.3))
+            // Up fast so it shows right away, then eases back without overshooting. A tap
+            // during the animation starts it again from where it is.
+            CubicKeyframe(1, duration: 0.06)
+            SpringKeyframe(0, duration: 0.26, spring: .smooth(duration: 0.26))
         }
     }
 }
 
-/// While a key is held down it swells and brightens like Liquid Glass, then springs back.
+/// While a finger is on a key it shades, like the system keyboard.
 /// (The tiles' glass isn't interactive itself; see `WordTile.isInteractive`.)
 private struct KeyboardKeyPressStyle: ButtonStyle {
-    @Binding var sawPress: Bool
+    let cornerRadius: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
-        KeyboardKeyPressEffect(configuration: configuration, sawPress: $sawPress)
+        configuration.label
+            .modifier(KeyFlash(amount: configuration.isPressed ? 1 : 0, cornerRadius: cornerRadius))
+            .keyPressFeedback(isPressed: configuration.isPressed)
     }
 }
 
-private struct KeyboardKeyPressEffect: View {
-    let configuration: ButtonStyleConfiguration
-    @Binding var sawPress: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let isPressed = configuration.isPressed
+/// The category bar's chips: on iOS 26 their own interactive Liquid Glass does the press
+/// animation, so this only plays the key click and haptic. Before iOS 26 (no Liquid
+/// Glass) the chip just dims while pressed.
+struct KeyboardChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let dims: Bool = {
+            if #available(iOS 26.0, *) { return false }
+            return configuration.isPressed
+        }()
         configuration.label
-            .scaleEffect(isPressed && !reduceMotion ? 1.05 : 1)
-            .brightness(isPressed ? 0.08 : 0)
-            .opacity(isPressed && reduceMotion ? 0.75 : 1)
-            // Smooth springs both ways (no overshoot), so it eases out and settles back.
-            .animation(
-                reduceMotion ? .easeOut(duration: 0.1) : .smooth(duration: isPressed ? 0.18 : 0.32),
-                value: isPressed
-            )
-            .keyPressFeedback(isPressed: isPressed)
-            .onChange(of: isPressed) { _, pressed in
-                if pressed { sawPress = true }
-            }
+            .opacity(dims ? 0.7 : 1)
+            .keyPressFeedback(isPressed: configuration.isPressed)
     }
 }
 
@@ -223,3 +241,42 @@ extension View {
         }
     }
 }
+
+// MARK: - Immediate touches
+
+/// Placed inside a keyboard ScrollView, this turns off the scroll view's touch delay. By
+/// default a scroll view holds back a touch for about 0.15 s to see whether it's a scroll,
+/// so a quick tap never showed the key as pressed and keys felt slow. Like the system
+/// keyboard, keys now react the moment a finger lands; dragging still scrolls, because the
+/// scroll view still cancels the key press when the finger moves.
+struct ImmediateKeyTouches: UIViewRepresentable {
+    func makeUIView(context: Context) -> FinderView {
+        let view = FinderView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: FinderView, context: Context) {
+        uiView.updateScrollView()
+    }
+
+    final class FinderView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateScrollView()
+        }
+
+        /// Finds the scroll view this sits in and stops it delaying touches.
+        func updateScrollView() {
+            var view = superview
+            while let current = view {
+                if let scrollView = current as? UIScrollView {
+                    scrollView.delaysContentTouches = false
+                    return
+                }
+                view = current.superview
+            }
+        }
+    }
+}
+

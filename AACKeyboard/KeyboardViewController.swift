@@ -177,9 +177,9 @@ class KeyboardViewController: UIInputViewController {
         // iOS says when the keyboard needs its own globe key: on iPhones with a Home button
         // and on iPad. iPhones with Face ID (and others) already have a globe key below the
         // keyboard, so none is drawn there.
-        state.showsGlobeKey = needsInputModeSwitchKey
+        setIfChanged(\.showsGlobeKey, needsInputModeSwitchKey)
         // iPad keyboards have a key to hide the keyboard; iPhones hide it by scrolling or tapping away.
-        state.showsDismissKey = traitCollection.userInterfaceIdiom == .pad
+        setIfChanged(\.showsDismissKey, traitCollection.userInterfaceIdiom == .pad)
         super.viewWillLayoutSubviews()
     }
 
@@ -250,11 +250,11 @@ class KeyboardViewController: UIInputViewController {
         suggestionUpdateTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(60))
             guard !Task.isCancelled else { return }
-            self?.refreshSuggestions()
+            await self?.refreshSuggestions()
         }
     }
 
-    private func refreshSuggestions() {
+    private func refreshSuggestions() async {
         guard state.settings.showPredictions else {
             rankTask?.cancel()
             state.isRankingSuggestions = false
@@ -262,12 +262,39 @@ class KeyboardViewController: UIInputViewController {
             return
         }
         let context = textDocumentProxy.documentContextBeforeInput ?? ""
-        let standard = predictor.suggestions(for: context, in: state.bank)
-        updateIntelligentSuggestions(context: context)
+        let standard: [AACWord]
+        let candidates: [AACWord]
+        if WordPredictor.partialWord(in: context).isEmpty {
+            // Scoring the next words takes a while, so it runs in the background (one pass
+            // for both the bar and On-Device AI). On the main thread it froze the keys'
+            // tap animations for a moment after every tap.
+            let predictor = self.predictor
+            let bank = state.bank
+            let next = await Task.detached(priority: .userInitiated) {
+                predictor.nextWords(for: context, in: bank)
+            }.value
+            // A newer tap or text change has started its own refresh.
+            guard !Task.isCancelled else { return }
+            standard = next?.suggestions ?? []
+            candidates = next?.candidates ?? []
+        } else {
+            // Completing a partly typed word needs the spell checker, on the main thread.
+            standard = predictor.suggestions(for: context, in: state.bank)
+            candidates = []
+        }
+        updateIntelligentSuggestions(context: context, candidates: candidates)
         // With Prediction Intelligence, the words appear once, already in Apple
         // Intelligence's order, instead of showing the standard order and then reshuffling.
-        if !rerankWithAppleIntelligence(context: context, standard: standard) {
-            state.suggestions = standard
+        if !rerankWithAppleIntelligence(context: context, standard: standard, candidates: candidates) {
+            setIfChanged(\.suggestions, standard)
+        }
+    }
+
+    /// Changes a keyboard state value only if it's different, so the keyboard doesn't redraw
+    /// (and pause key animations) for nothing.
+    private func setIfChanged<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<KeyboardState, Value>, _ value: Value) {
+        if state[keyPath: keyPath] != value {
+            state[keyPath: keyPath] = value
         }
     }
 
@@ -279,17 +306,16 @@ class KeyboardViewController: UIInputViewController {
 
     /// Offers full sentences once a few words are typed and the person pauses. Anything shown
     /// is cleared as soon as the text changes.
-    private func updateIntelligentSuggestions(context: String) {
+    private func updateIntelligentSuggestions(context: String, candidates: [AACWord]) {
         sentenceTask?.cancel()
-        state.intelligentSuggestions = []
-        state.isThinkingSentences = false
+        setIfChanged(\.intelligentSuggestions, [])
+        setIfChanged(\.isThinkingSentences, false)
         // Prediction Intelligence alone shows the button too (for the Phrase Intelligence
         // page); only ready sentences make it glow.
-        state.showsIntelligenceButton = canUseIntelligence
-            && (state.settings.useAppleIntelligence || state.settings.useQuickWording)
+        setIfChanged(\.showsIntelligenceButton, canUseIntelligence
+            && (state.settings.useAppleIntelligence || state.settings.useQuickWording))
         // The grammatically fitting next words for the Apple Intelligence page.
-        state.intelligentWords = state.showsIntelligenceButton
-            ? predictor.candidates(for: context, in: state.bank, limit: 12) : []
+        setIfChanged(\.intelligentWords, state.showsIntelligenceButton ? candidates : [])
         guard canUseIntelligence, state.settings.useQuickWording else { return }
 
         let sentence = WordPredictor.currentSentence(in: context)
@@ -342,12 +368,11 @@ class KeyboardViewController: UIInputViewController {
     /// `standard` right away. Otherwise the bar is filled once: with Apple Intelligence's
     /// picks, or with `standard` if it doesn't answer in time. It never reshuffles.
     @discardableResult
-    private func rerankWithAppleIntelligence(context: String, standard: [AACWord]) -> Bool {
+    private func rerankWithAppleIntelligence(context: String, standard: [AACWord], candidates: [AACWord]) -> Bool {
         rankTask?.cancel()
-        state.isRankingSuggestions = false
+        setIfChanged(\.isRankingSuggestions, false)
         guard state.settings.useAppleIntelligence, PredictionRanker.isSupported,
               WordPredictor.partialWord(in: context).isEmpty else { return false }
-        let candidates = predictor.candidates(for: context, in: state.bank)
         guard candidates.count > 1 else { return false }
         let sentence = WordPredictor.currentSentence(in: context)
         let earlier = context.range(of: sentence, options: .backwards).map { String(context[..<$0.lowerBound]) } ?? ""
@@ -361,6 +386,11 @@ class KeyboardViewController: UIInputViewController {
         state.suggestions = []
         state.isRankingSuggestions = true
         rankTask = Task { [weak self] in
+            // Wait until the taps pause before asking the model. Running it after every tap
+            // in a quick run of taps kept the device busy and the keys' tap animations
+            // stuttered or didn't show. A newer tap cancels this wait.
+            try? await Task.sleep(for: Self.rankingPause)
+            guard !Task.isCancelled else { return }
             let ranked = await PredictionRanker.rank(sentence: sentence, earlier: earlier, candidates: candidates.map(\.text))
             // A newer change cancels this task. (Comparing the text again isn't reliable: after
             // a return, iOS can report the text before the cursor differently each time, which
@@ -377,6 +407,9 @@ class KeyboardViewController: UIInputViewController {
         }
         return true
     }
+
+    /// How long the taps must pause before On-Device AI picks the next words.
+    private static let rankingPause: Duration = .milliseconds(350)
 
     /// Fills the suggestion bar with Apple Intelligence's picks, topped up with the
     /// predictor's own, and puts them first on the Apple Intelligence page.
