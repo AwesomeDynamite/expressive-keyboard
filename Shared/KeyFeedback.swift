@@ -128,17 +128,11 @@ private struct KeyboardKeyPressStyle: ButtonStyle {
     }
 }
 
-/// The category bar's chips: on iOS 26 their own interactive Liquid Glass does the press
-/// animation, so this only plays the key click and haptic. Before iOS 26 (no Liquid
-/// Glass) the chip just dims while pressed.
+/// The category bar's chips: their own interactive Liquid Glass does the press animation,
+/// so this only plays the key click and haptic.
 struct KeyboardChipButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        let dims: Bool = {
-            if #available(iOS 26.0, *) { return false }
-            return configuration.isPressed
-        }()
         configuration.label
-            .opacity(dims ? 0.7 : 1)
             .keyPressFeedback(isPressed: configuration.isPressed)
     }
 }

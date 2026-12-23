@@ -267,12 +267,10 @@ struct WordBankView: View {
         .padding(.bottom, appButtonsBottomPadding)
     }
 
-    /// On iOS 26 the sidebar's search field floats at the bottom of the sidebar and reaches
-    /// a little above its safe area, so leave a clear gap or it covers (and steals taps
-    /// from) the bottom of the buttons. On iOS 18 the search field is at the top.
-    private var appButtonsBottomPadding: CGFloat {
-        if #available(iOS 26.0, *) { 20 } else { 8 }
-    }
+    /// The sidebar's search field floats at the bottom of the sidebar and reaches a little
+    /// above its safe area, so leave a clear gap or it covers (and steals taps from) the
+    /// bottom of the buttons.
+    private var appButtonsBottomPadding: CGFloat { 20 }
 
     private func appButton(_ title: String, systemImage: String, id: UUID) -> some View {
         let isSelected = selectedCategoryID == id
@@ -640,7 +638,6 @@ struct CategoryDetailView: View {
                     CategorySwitcherBar(selectedCategoryID: $selectedCategoryID)
                 }
             }
-            .legacyToolbarBackgrounds(visible: isEditing)
             .toolbar {
                 if isEditing {
                     ToolbarItem(placement: .primaryAction) {
@@ -810,7 +807,6 @@ private struct CategorySwitcherBar: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .legacyBarBackground()
             // Keep the current category's chip in view. `.task` runs after the first layout,
             // which `onAppear` can beat, leaving the row scrolled to the start.
             .task {
@@ -920,7 +916,6 @@ struct FavoritesDetailView: View {
                 CategorySwitcherBar(selectedCategoryID: $selectedCategoryID)
             }
         }
-        .legacyToolbarBackgrounds(visible: isEditing)
         .toolbar {
             if isEditing {
                 if showsEditButton {
@@ -1066,7 +1061,6 @@ struct PhrasesDetailView: View {
                 CategorySwitcherBar(selectedCategoryID: $selectedCategoryID)
             }
         }
-        .legacyToolbarBackgrounds(visible: isEditing)
         .toolbar {
             if isEditing {
                 ToolbarItem(placement: .primaryAction) {

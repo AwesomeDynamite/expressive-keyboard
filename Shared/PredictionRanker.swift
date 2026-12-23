@@ -2,7 +2,7 @@
 //  PredictionRanker.swift
 //  Shared between the AAC-Keyboard app (for the Customize toggle) and the AACKeyboard extension.
 //
-//  Optional: on iOS 26 and later, with Apple Intelligence turned on, the on-device language
+//  Optional: with Apple Intelligence turned on, the on-device language
 //  model picks the most fitting next words from the predictor's candidates, so suggestions
 //  read naturally ("I want to" → "go", "eat", "play"). It runs entirely on the device;
 //  nothing is sent anywhere. Without Apple Intelligence the predictor's own order is used.
@@ -18,16 +18,12 @@ enum PredictionRanker {
     enum Status: Equatable {
         /// Ready to use.
         case available
-        /// This iPhone or iPad doesn't support Apple Intelligence (or runs iOS 18). The
-        /// built-in engine is used.
+        /// This iPhone or iPad doesn't support Apple Intelligence. The built-in engine is used.
         case notSupported
         /// Supported, but Apple Intelligence is turned off in Settings.
         case turnedOff
         /// Supported and turned on, but still downloading or getting ready.
         case notReady
-        /// The device supports Apple Intelligence, but it runs a version of iOS without
-        /// Apple Intelligence for apps (iOS 26 or later is needed).
-        case needsUpdate
 
         /// A short explanation for Customize.
         var explanation: String {
@@ -40,8 +36,6 @@ enum PredictionRanker {
                 "Turn on Apple Intelligence in the Settings app to use Prediction Intelligence. Until then, predictions use the standard engine."
             case .notReady:
                 "Apple Intelligence is getting ready on this device. Until then, predictions use the standard engine."
-            case .needsUpdate:
-                "Update to iOS 26 or later to use On-Device AI features."
             }
         }
     }
@@ -54,17 +48,12 @@ enum PredictionRanker {
         if isKnownIPhoneOrIPad, !deviceSupportsAppleIntelligence {
             return .notSupported
         }
-        #if canImport(FoundationModels)
-        if #available(iOS 26.0, *) {
-            switch SystemLanguageModel.default.availability {
-            case .available: return .available
-            case .unavailable(.deviceNotEligible): return .notSupported
-            case .unavailable(.appleIntelligenceNotEnabled): return .turnedOff
-            case .unavailable: return .notReady
-            }
+        switch SystemLanguageModel.default.availability {
+        case .available: return .available
+        case .unavailable(.deviceNotEligible): return .notSupported
+        case .unavailable(.appleIntelligenceNotEnabled): return .turnedOff
+        case .unavailable: return .notReady
         }
-        #endif
-        return deviceSupportsAppleIntelligence ? .needsUpdate : .notSupported
     }
 
     /// Whether this iPhone or iPad's hardware supports Apple Intelligence, for iOS versions
@@ -117,7 +106,7 @@ enum PredictionRanker {
     @MainActor
     static func prepare() {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if SystemLanguageModel.default.isAvailable {
             ModelRanker.prepare()
         }
         #endif
@@ -129,7 +118,7 @@ enum PredictionRanker {
     @MainActor
     static func rank(sentence: String, earlier: String = "", candidates: [String], timeout: Duration = .milliseconds(1200)) async -> [String]? {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable, !candidates.isEmpty {
+        if SystemLanguageModel.default.isAvailable, !candidates.isEmpty {
             let session = ModelRanker.takeSession()
             let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200))
             defer { ModelRanker.prepare() }
@@ -151,14 +140,12 @@ enum PredictionRanker {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, *)
 @Generable
 private struct NextWords {
     @Guide(description: "The choices that most likely come next, most likely first. Each is one entry copied exactly from the list of choices. Only choices that make the sentence grammatical and meaningful.", .maximumCount(5))
     var words: [String]
 }
 
-@available(iOS 26.0, *)
 private enum ModelRanker {
     static let instructions = """
         You help a person who communicates with an AAC keyboard choose their next word. \

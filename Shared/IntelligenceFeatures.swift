@@ -2,8 +2,8 @@
 //  IntelligenceFeatures.swift
 //  Shared between the AAC-Keyboard app and the AACKeyboard extension.
 //
-//  The On-Device AI features, all run by Apple's on-device model (iOS 26 or
-//  later on devices that support Apple Intelligence). Nothing is sent anywhere.
+//  The On-Device AI features, all run by Apple's on-device model (on devices that
+//  support Apple Intelligence). Nothing is sent anywhere.
 //
 //  - Sentence Intelligence (keyboard): turns a few tapped words ("want water cold") into
 //    clear, well-written sentences that use this person's own words ("Can I have some cold
@@ -35,7 +35,7 @@ enum IntelligenceFeatures {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.split(separator: " ").count >= 2 else { return [] }
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), PredictionRanker.isSupported {
+        if PredictionRanker.isSupported {
             let examples = Array(examples.suffix(10))
             let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))
             // Step 1: work out what they mean, then write sentences for it.
@@ -71,7 +71,7 @@ enum IntelligenceFeatures {
     /// toward a different kind of phrase about the same topic, so it keeps finding new ones.
     static func phraseIdeas(about topic: String, avoiding existing: [String], count: Int = 8, round: Int = 0) async -> [PhraseIdea] {
         #if canImport(FoundationModels)
-        if #available(iOS 26.0, *), PredictionRanker.isSupported {
+        if PredictionRanker.isSupported {
             // Phrases already saved or shown count as taken even if their capitals,
             // punctuation, or spacing differ ("Can I have a drink?" = "can I have a drink").
             var taken = Set(existing.map(phraseKey))
@@ -200,7 +200,6 @@ enum IntelligenceFeatures {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, *)
 @Generable
 private struct SentenceOptions {
     // Filled in first, so the model thinks about the meaning before writing anything.
@@ -210,7 +209,6 @@ private struct SentenceOptions {
     var sentences: [String]
 }
 
-@available(iOS 26.0, *)
 @Generable
 private struct ReviewedSentence {
     @Guide(description: "The sentence, corrected if needed so it is grammatically correct, natural, and says the meaning. Exactly the same if it was already right. No periods or commas.")
@@ -219,14 +217,12 @@ private struct ReviewedSentence {
     var makesSense: Bool
 }
 
-@available(iOS 26.0, *)
 @Generable
 private struct SentenceReview {
     @Guide(description: "One review per sentence, in the same order.")
     var reviews: [ReviewedSentence]
 }
 
-@available(iOS 26.0, *)
 @Generable
 private struct GeneratedPhrase {
     @Guide(description: "Something a person would really say out loud, in the first person.")
@@ -235,14 +231,12 @@ private struct GeneratedPhrase {
     var emoji: String
 }
 
-@available(iOS 26.0, *)
 @Generable
 private struct GeneratedPhrases {
     @Guide(description: "Natural, different phrases: requests, questions, feelings, opinions, and friendly comments.")
     var phrases: [GeneratedPhrase]
 }
 
-@available(iOS 26.0, *)
 private enum Model {
     static func sentences(for words: String, earlier: String, examples: [String]) async throws -> SentenceOptions {
         var instructions = """
@@ -311,7 +305,7 @@ private enum Model {
         let response = try await session.respond(
             to: prompt,
             generating: SentenceReview.self,
-            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 300)
+            options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 300)
         )
         return response.content.reviews.filter(\.makesSense).map(\.sentence)
     }

@@ -14,11 +14,11 @@ An AAC (augmentative and alternative communication) app and custom keyboard for 
 - **Back up and share.** Save your word bank to Files or send it to a family member, teacher, or therapist.
 - **Works offline.** Everything built in works without the internet.
 - **Private.** Nothing you type leaves your device. See the [privacy policy](PRIVACY.md).
-- **Native design.** Built with SwiftUI, Liquid Glass on iOS 26, and support for VoiceOver and Dynamic Type.
+- **Native design.** Built with SwiftUI and Liquid Glass, and support for VoiceOver and Dynamic Type.
 
 ## Requirements
 
-- iOS 18 or later, on iPhone and iPad
+- iOS 26 or later, on iPhone and iPad
 - Xcode 26 or later to build
 
 ## Project layout

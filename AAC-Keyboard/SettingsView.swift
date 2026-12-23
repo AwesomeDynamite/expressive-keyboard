@@ -196,12 +196,6 @@ private struct AppleIntelligenceSection: View {
             } header: {
                 header
             }
-        case .needsUpdate:
-            Section {
-                Text(status.explanation)
-            } header: {
-                header
-            }
         case .available, .turnedOff, .notReady:
             Section {
                 featureToggle(
