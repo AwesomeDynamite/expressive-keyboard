@@ -125,19 +125,6 @@ struct IntelligenceGeneratingPanel: View {
     }
 }
 
-/// A small "BETA" tag for Apple Intelligence features that are still in beta.
-struct BetaBadge: View {
-    var body: some View {
-        Text("BETA")
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .overlay(Capsule().strokeBorder(.secondary, lineWidth: 1))
-            .accessibilityLabel("Beta")
-    }
-}
-
 /// A white bubble that stands in for something Apple Intelligence is still making: a
 /// shimmering picture placeholder (optional) and shimmering "Thinking…" text, with the
 /// rainbow colors circling its edge. Still with Reduce Motion.

@@ -2,7 +2,7 @@
 //  IntelligenceFeatures.swift
 //  Shared between the AAC-Keyboard app and the AACKeyboard extension.
 //
-//  The Apple Intelligence features (beta), all run by Apple's on-device model (iOS 26 or
+//  The On-Device AI features, all run by Apple's on-device model (iOS 26 or
 //  later on devices that support Apple Intelligence). Nothing is sent anywhere.
 //
 //  - Sentence Intelligence (keyboard): turns a few tapped words ("want water cold") into
