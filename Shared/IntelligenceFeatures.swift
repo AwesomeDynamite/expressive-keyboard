@@ -38,14 +38,28 @@ enum IntelligenceFeatures {
         if #available(iOS 26.0, *), PredictionRanker.isSupported {
             let examples = Array(examples.suffix(10))
             let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))
-            let found = await withTimeout(.seconds(6), {
+            // Step 1: work out what they mean, then write sentences for it.
+            guard let draft = await withTimeout(.seconds(6), {
                 try await Model.sentences(for: words, earlier: earlier, examples: examples)
-            }) ?? []
+            }) else { return [] }
             let typed = words.lowercased()
-            return unique(
-                found.map(withoutPeriodsOrCommas).filter { !$0.isEmpty && $0.count <= 160 && $0.lowercased() != typed },
-                limit: 3
-            )
+            let drafts = draft.sentences
+                .map(withoutPeriodsOrCommas)
+                .filter { !$0.isEmpty && $0.count <= 160 && $0.lowercased() != typed && !hasRepeatedWord($0) }
+            guard !drafts.isEmpty else { return [] }
+            // Step 2: a careful second look. Each sentence is checked for grammar and
+            // whether it makes sense for these words; wrong ones are fixed or dropped.
+            // If the check doesn't finish in time, the drafts that pass the checks below are used.
+            let reviewed = await withTimeout(.seconds(5), {
+                try await Model.review(drafts, words: words, meaning: draft.meaning)
+            })
+            let checked = (reviewed ?? drafts)
+                .map(withoutPeriodsOrCommas)
+                .map(withQuestionMark)
+                .filter { !$0.isEmpty && $0.count <= 160 && $0.lowercased() != typed && !hasRepeatedWord($0) }
+                // Keeps only sentences that still say what was typed.
+                .filter { usesKeyWords($0, of: words) }
+            return unique(checked, limit: 3)
         }
         #endif
         return []
@@ -128,6 +142,43 @@ enum IntelligenceFeatures {
         return result.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
     }
 
+    /// Whether `sentence` uses the typed key words, allowing other forms ("go" as "going",
+    /// "want" as "wants"), and with four or more key words, one the model reworded (like
+    /// "go" as "went").
+    static func usesKeyWords(_ sentence: String, of words: String) -> Bool {
+        let sentenceWords = sentence.lowercased()
+            .split { !$0.isLetter && $0 != "'" }
+            .map(String.init)
+        let keyWords = words.lowercased()
+            .split { !$0.isLetter && $0 != "'" }
+            .map(String.init)
+        let missing = keyWords.filter { key in
+            let stem = String(key.prefix(max(2, min(key.count, 4))))
+            return !sentenceWords.contains { $0 == key || $0.hasPrefix(stem) || key.hasPrefix($0) && $0.count >= 3 }
+        }
+        return missing.count <= (keyWords.count >= 4 ? 1 : 0)
+    }
+
+    /// Adds the question mark a question is missing ("Where is Mom" → "Where is Mom?").
+    static func withQuestionMark(_ sentence: String) -> String {
+        guard let last = sentence.last, last != "?", last != "!" else { return sentence }
+        let questionStarts: Set<String> = [
+            "what", "where", "when", "who", "whom", "whose", "why", "how", "which",
+            "can", "could", "do", "does", "did", "is", "are", "was", "were", "will",
+            "would", "should", "may", "have", "has", "am", "shall",
+        ]
+        let first = sentence.split(separator: " ").first.map { $0.lowercased() } ?? ""
+        // "How" can start an exclamation too, but an AAC sentence starting with it is
+        // almost always a question.
+        return questionStarts.contains(first) ? sentence + "?" : sentence
+    }
+
+    /// Whether a word is doubled by mistake ("the the", "I I").
+    static func hasRepeatedWord(_ sentence: String) -> Bool {
+        let words = sentence.lowercased().split(separator: " ")
+        return zip(words, words.dropFirst()).contains { $0 == $1 && $0.first?.isLetter == true }
+    }
+
     private static func unique(_ items: [String], limit: Int) -> [String] {
         var seen: Set<String> = []
         return Array(items.filter { seen.insert($0.lowercased()).inserted }.prefix(limit))
@@ -152,8 +203,27 @@ enum IntelligenceFeatures {
 @available(iOS 26.0, *)
 @Generable
 private struct SentenceOptions {
-    @Guide(description: "Three different well-written sentences, most likely meaning first. Each uses every key word, in a natural order, without periods or commas. Vary them: for example a statement, a polite request, and a question when they fit.", .count(3))
+    // Filled in first, so the model thinks about the meaning before writing anything.
+    @Guide(description: "Think first: in one short plain sentence, what does this person most likely want to say, and to whom? Use only the key words and the earlier text.")
+    var meaning: String
+    @Guide(description: "Four different sentences that say that meaning, most likely first. Each is complete, grammatically correct everyday English that makes sense on its own, uses every key word in its correct form, and has no periods or commas. Vary them: for example a statement, a polite request, and a question when they fit.", .count(4))
     var sentences: [String]
+}
+
+@available(iOS 26.0, *)
+@Generable
+private struct ReviewedSentence {
+    @Guide(description: "The sentence, corrected if needed so it is grammatically correct, natural, and says the meaning. Exactly the same if it was already right. No periods or commas.")
+    var sentence: String
+    @Guide(description: "True only if the corrected sentence makes sense, fits the meaning, and is something a person would really say.")
+    var makesSense: Bool
+}
+
+@available(iOS 26.0, *)
+@Generable
+private struct SentenceReview {
+    @Guide(description: "One review per sentence, in the same order.")
+    var reviews: [ReviewedSentence]
 }
 
 @available(iOS 26.0, *)
@@ -174,7 +244,7 @@ private struct GeneratedPhrases {
 
 @available(iOS 26.0, *)
 private enum Model {
-    static func sentences(for words: String, earlier: String, examples: [String]) async throws -> [String] {
+    static func sentences(for words: String, earlier: String, examples: [String]) async throws -> SentenceOptions {
         var instructions = """
             You help a person who communicates with an AAC keyboard. Tapping is slow, so they \
             tap only the key words, often without small words, word endings, or the right \
@@ -187,6 +257,8 @@ private enum Model {
             who does what.
             - Don't add facts, names, places, times, or details they didn't give.
             - Write well, with proper capitalization, like a thoughtful adult. Not baby talk.
+            - Every sentence must make sense on its own and be something a person would \
+            really say. Read it back before writing it; never output word salad.
             - Keep each sentence under 15 words.
             - Don't use periods or commas. Question marks and exclamation marks are fine.
             - If the key words start with a question word (what, where, when, who, why, how, \
@@ -210,9 +282,38 @@ private enum Model {
         let response = try await session.respond(
             to: prompt,
             generating: SentenceOptions.self,
-            options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 160)
+            options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 260)
         )
-        return response.content.sentences
+        return response.content
+    }
+
+    /// A careful proofread of the drafts: fixes grammar and drops any that don't make sense.
+    static func review(_ drafts: [String], words: String, meaning: String) async throws -> [String] {
+        let session = LanguageModelSession(instructions: """
+            You are a careful proofreader for a person who communicates with an AAC keyboard. \
+            Check each sentence slowly, one at a time.
+
+            For each sentence:
+            - Fix any grammar mistake: verb forms, missing or wrong small words ("to", "the", \
+            "a", "is"), word order, and pronouns.
+            - It must make sense as something a person would really say, and fit what they \
+            mean. If it doesn't, mark it as not making sense.
+            - It must keep every key word's meaning and the person's point of view ("I" is the person).
+            - Don't add new facts, names, places, or times.
+            - Don't use periods or commas. Question marks and exclamation marks are fine.
+            """)
+        let prompt = """
+            Key words they tapped: \(words)
+            What they mean: \(meaning)
+            Sentences to check:
+            \(drafts.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+            """
+        let response = try await session.respond(
+            to: prompt,
+            generating: SentenceReview.self,
+            options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 300)
+        )
+        return response.content.reviews.filter(\.makesSense).map(\.sentence)
     }
 
     static func phrases(about topic: String, angle: String?, avoiding existing: [String], count: Int) async throws -> [GeneratedPhrase] {
