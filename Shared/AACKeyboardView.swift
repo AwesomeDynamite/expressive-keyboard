@@ -31,10 +31,15 @@ final class KeyboardState {
     var isThinkingSentences = false
     /// The category whose words are showing. Kept here rather than in the view so it
     /// survives the view being rebuilt (e.g. the Settings preview inside a Form).
-    var selectedCategoryID: AACCategory.ID?
+    var selectedCategoryID: AACCategory.ID? {
+        didSet { onPageChange?() }
+    }
     /// Whether the 123 page (numbers and symbols) is showing in place of the word tiles.
     var isShowingSymbols = false {
-        didSet { if isShowingSymbols { isShowingIntelligence = false } }
+        didSet {
+            if isShowingSymbols { isShowingIntelligence = false }
+            onPageChange?()
+        }
     }
     /// Whether the Apple Intelligence button shows at the start of the category bar
     /// (Prediction Intelligence or Sentence Intelligence is on and the device supports Apple Intelligence).
@@ -43,7 +48,12 @@ final class KeyboardState {
     }
     /// Whether the Apple Intelligence page (the full sentence and likely next words) is
     /// showing in place of the word tiles.
-    var isShowingIntelligence = false
+    var isShowingIntelligence = false {
+        didSet { onPageChange?() }
+    }
+    /// Called when the category, 123 page, or Apple Intelligence page changes, so the
+    /// keyboard can remember where the person was (see KeyboardViewController).
+    @ObservationIgnored var onPageChange: (() -> Void)?
     /// The grammatically fitting next words, best first, for the Apple Intelligence page.
     var intelligentWords: [AACWord] = []
     /// When the last key press was accepted, for Ignore Repeated Taps. Not shown anywhere,

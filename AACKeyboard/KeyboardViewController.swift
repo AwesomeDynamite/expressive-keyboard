@@ -17,9 +17,17 @@ class KeyboardViewController: UIInputViewController {
         UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
     }
     private let synthesizer = AVSpeechSynthesizer()
+    /// The settings as saved by the app. `state.settings` is these as they apply on the
+    /// current screen (iPhone Duo's inner screen can have its own height and button size).
+    private lazy var savedSettings = state.settings
+    /// Whether the keyboard is on iPhone Duo's big inner screen, which is the only screen
+    /// with a fold (reported even when the fold is flat).
+    private var isOnInnerScreen = false
     /// Next-word predictions, learned from what this person taps.
     private var predictor = WordPredictor.load()
     private var heightConstraint: NSLayoutConstraint?
+    /// Keeps the keys above the home indicator (see `bottomGap`).
+    private var bottomConstraint: NSLayoutConstraint?
     /// Words learned since the predictor was last saved. Saving every few words means little is
     /// lost if the system ends the keyboard without warning.
     private var unsavedLearnCount = 0
@@ -73,6 +81,10 @@ class KeyboardViewController: UIInputViewController {
             dismissKeyboard: { [weak self] in self?.dismissKeyboard() }
         )
 
+        // Folding or unfolding the iPhone Duo reloads the keyboard; come back on the same page.
+        restorePageIfRecent()
+        state.onPageChange = { [weak self] in self?.savePage() }
+
         // Host the SwiftUI keyboard inside the input view.
         let feedback = KeyFeedback { [weak self] kind in self?.playKeyFeedback(kind) }
         let host = UIHostingController(
@@ -81,13 +93,18 @@ class KeyboardViewController: UIInputViewController {
         )
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
+        // The bottom gap is set by `bottomConstraint` instead of the safe area (see
+        // `bottomGap`).
+        host.safeAreaRegions = []
         addChild(host)
         view.addSubview(host.view)
+        let bottom = host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        bottomConstraint = bottom
         NSLayoutConstraint.activate([
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             host.view.topAnchor.constraint(equalTo: view.topAnchor),
-            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottom,
         ])
         host.didMove(toParent: self)
 
@@ -111,7 +128,9 @@ class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         // Pick up any word bank or settings changes made in the app.
         state.bank = SharedStorage.loadWordBank()
-        state.settings = SharedStorage.loadSettings(defaultsFor: Self.deviceKind)
+        savedSettings = SharedStorage.loadSettings(defaultsFor: Self.deviceKind)
+        isOnInnerScreen = Self.isInnerScreen(view)
+        state.settings = savedSettings.forScreen(isInner: isOnInnerScreen)
         // Reload so a "reset predictions" request from the app takes effect.
         predictor = WordPredictor.load()
         predictor.setLexicon(lexicon)
@@ -132,6 +151,45 @@ class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         predictor.save()
+        savePage()
+    }
+
+    // MARK: - Remembering the open page
+
+    /// The open page (category, 123 page, or Apple Intelligence page) and when it was saved.
+    private struct SavedPage: Codable {
+        var categoryID: AACCategory.ID?
+        var isShowingSymbols: Bool
+        var isShowingIntelligence: Bool
+        var savedAt: Date
+    }
+
+    private static let savedPageKey = "savedKeyboardPage"
+
+    /// How recently the page must have been saved to be put back. Long enough to cover
+    /// folding or unfolding (which reloads the keyboard), short enough that opening the
+    /// keyboard later still starts on the first category as usual.
+    private static let pageRestoreWindow: TimeInterval = 15
+
+    private func savePage() {
+        let page = SavedPage(
+            categoryID: state.selectedCategoryID,
+            isShowingSymbols: state.isShowingSymbols,
+            isShowingIntelligence: state.isShowingIntelligence,
+            savedAt: .now
+        )
+        if let data = try? JSONEncoder().encode(page) {
+            UserDefaults.standard.set(data, forKey: Self.savedPageKey)
+        }
+    }
+
+    private func restorePageIfRecent() {
+        guard let data = UserDefaults.standard.data(forKey: Self.savedPageKey),
+              let page = try? JSONDecoder().decode(SavedPage.self, from: data),
+              Date.now.timeIntervalSince(page.savedAt) < Self.pageRestoreWindow else { return }
+        state.selectedCategoryID = page.categoryID
+        state.isShowingSymbols = page.isShowingSymbols
+        state.isShowingIntelligence = page.isShowingIntelligence
     }
 
     // The cursor moved or the text changed (including edits made outside the keyboard).
@@ -153,10 +211,36 @@ class KeyboardViewController: UIInputViewController {
 
     /// The chosen height, kept a little shorter than the screen so the text being typed
     /// stays visible (iPad allows very tall keyboards, and rotating makes the screen shorter).
+    /// Sideways on a phone, it's also kept to about half the screen, like the system keyboard,
+    /// so the app still has room.
     private var keyboardHeight: CGFloat {
         let chosen = state.settings.keyboardHeight
-        guard let screenHeight = view.window?.windowScene?.screen.bounds.height else { return chosen }
-        return min(chosen, max(240, screenHeight - 160))
+        guard let screen = view.window?.windowScene?.screen.bounds else { return chosen }
+        var limit = screen.height - 160
+        if isPhoneLandscape {
+            limit = min(limit, screen.height * 0.55)
+        }
+        return min(chosen, max(240, limit))
+    }
+
+    /// True on a phone held sideways (including both of iPhone Duo's screens).
+    private var isPhoneLandscape: Bool {
+        guard traitCollection.userInterfaceIdiom == .phone,
+              let screen = view.window?.windowScene?.screen.bounds else { return false }
+        return screen.width > screen.height
+    }
+
+    /// The space kept under the keys: the safe area, which clears the home indicator, but no
+    /// more than the system keyboard leaves. On iPhone Duo's outer screen held sideways with
+    /// the camera at the bottom, the safe area is much taller (66 pt) and would squeeze the
+    /// tiles; the system keyboard ignores that, and so does this one.
+    private var bottomGap: CGFloat {
+        min(view.safeAreaInsets.bottom, isPhoneLandscape ? 21 : 34)
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        bottomConstraint?.constant = -bottomGap
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
@@ -187,7 +271,30 @@ class KeyboardViewController: UIInputViewController {
         setIfChanged(\.showsGlobeKey, needsInputModeSwitchKey)
         // iPad keyboards have a key to hide the keyboard; iPhones hide it by scrolling or tapping away.
         setIfChanged(\.showsDismissKey, traitCollection.userInterfaceIdiom == .pad)
+        // iPhone Duo: switch to the other screen's height and button size after folding or
+        // unfolding.
+        let isInner = Self.isInnerScreen(view)
+        if isInner != isOnInnerScreen {
+            isOnInnerScreen = isInner
+            state.settings = savedSettings.forScreen(isInner: isInner)
+            heightConstraint?.constant = keyboardHeight
+            savePage()
+        }
+        // Rotating changes the limit even when the safe area stays the same.
+        if bottomConstraint?.constant != -bottomGap {
+            bottomConstraint?.constant = -bottomGap
+        }
         super.viewWillLayoutSubviews()
+    }
+
+    /// True when the view is on iPhone Duo's big inner screen. Keyboards aren't told about
+    /// the fold (no division regions reach the extension), so this goes by screen size: no
+    /// other iPhone screen is 600 pt or more on its short side (the Duo's inner screen is
+    /// 951 × 669, its outer screen 466 × 678).
+    private static func isInnerScreen(_ view: UIView) -> Bool {
+        guard view.traitCollection.userInterfaceIdiom == .phone,
+              let screen = view.window?.windowScene?.screen else { return false }
+        return min(screen.bounds.width, screen.bounds.height) >= 600
     }
 
     /// The click and haptic tap for a key press, like the system keyboard.
@@ -541,8 +648,11 @@ class KeyboardViewController: UIInputViewController {
 
     private func toggleSpeech() {
         state.settings.speakWords.toggle()
+        // Saved from the app's own settings, not the screen-adjusted ones, so the inner
+        // screen's sizes don't overwrite the usual ones.
         // Only persists when Full Access is on; otherwise it lasts for this session.
-        SharedStorage.saveSettings(state.settings)
+        savedSettings.speakWords = state.settings.speakWords
+        SharedStorage.saveSettings(savedSettings)
     }
 
     private func speakTextBeforeCursor() {

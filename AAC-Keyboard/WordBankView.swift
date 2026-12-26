@@ -129,10 +129,10 @@ struct WordBankView: View {
                             )
                         }
                     } header: {
-                        Text("Main")
+                        Text("Main").bold()
                     }
 
-                    Section("Categories") {
+                    Section {
                         ForEach(store.bank.categories) { category in
                             categoryRow(category)
                         }
@@ -154,6 +154,8 @@ struct WordBankView: View {
                         } label: {
                             Label("Download More Words", systemImage: "arrow.down.circle.fill")
                         }
+                    } header: {
+                        Text("Categories").bold()
                     }
                 }
             }
@@ -1778,18 +1780,21 @@ struct RecentlyDeletedView: View {
                 }
             }
         }
-        .confirmationDialog(
+        // From the long-press menu's Delete Now: an alert in the middle of the screen.
+        .alert(
             Text("Delete “\(pendingPermanentDelete?.word.text ?? "")” for good?"),
             isPresented: Binding(
                 get: { pendingPermanentDelete != nil },
                 set: { if !$0 { pendingPermanentDelete = nil } }
-            ),
-            titleVisibility: .visible
+            )
         ) {
             Button("Delete Now", role: .destructive) {
                 if let item = pendingPermanentDelete {
                     withAnimation(.snappy) { store.deletePermanently([item.id]) }
                 }
+                pendingPermanentDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
                 pendingPermanentDelete = nil
             }
         } message: {

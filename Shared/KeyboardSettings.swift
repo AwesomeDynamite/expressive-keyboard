@@ -103,6 +103,11 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
 
     var keyboardHeight: Double = 360
     var tileSize: TileSize = .large
+    /// iPhone Duo: the keyboard height and button size on the big inner screen. `nil` means
+    /// the same as the outer screen (`keyboardHeight` and `tileSize`), which every other
+    /// device uses.
+    var innerKeyboardHeight: Double?
+    var innerTileSize: TileSize?
     var showSymbols = true
     var showLabels = true
     var colorCoding = true
@@ -141,6 +146,16 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
 
     init() {}
 
+    /// These settings as they apply on one of iPhone Duo's screens: on the inner screen, its
+    /// own height and button size take the place of the usual ones.
+    func forScreen(isInner: Bool) -> KeyboardSettings {
+        guard isInner else { return self }
+        var settings = self
+        settings.keyboardHeight = innerKeyboardHeight ?? keyboardHeight
+        settings.tileSize = innerTileSize ?? tileSize
+        return settings
+    }
+
     // Custom decoding so settings saved by earlier versions (missing newer keys) still load
     // instead of resetting everything to defaults.
     init(from decoder: Decoder) throws {
@@ -148,6 +163,8 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         let defaults = KeyboardSettings()
         keyboardHeight = try container.decodeIfPresent(Double.self, forKey: .keyboardHeight) ?? defaults.keyboardHeight
         tileSize = try container.decodeIfPresent(TileSize.self, forKey: .tileSize) ?? defaults.tileSize
+        innerKeyboardHeight = try container.decodeIfPresent(Double.self, forKey: .innerKeyboardHeight)
+        innerTileSize = try? container.decodeIfPresent(TileSize.self, forKey: .innerTileSize)
         showSymbols = try container.decodeIfPresent(Bool.self, forKey: .showSymbols) ?? defaults.showSymbols
         showLabels = try container.decodeIfPresent(Bool.self, forKey: .showLabels) ?? defaults.showLabels
         colorCoding = try container.decodeIfPresent(Bool.self, forKey: .colorCoding) ?? defaults.colorCoding

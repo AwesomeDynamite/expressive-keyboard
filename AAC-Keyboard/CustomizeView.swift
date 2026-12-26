@@ -19,12 +19,22 @@ struct CustomizeView: View {
     @State private var previewState = KeyboardState(bank: .standard, settings: KeyboardSettings())
     /// Height of the whole screen, used to keep the preview from crowding out the settings.
     @State private var availableHeight: CGFloat = .infinity
+    /// iPhone Duo: its inner and outer screens each have their own keyboard height and button
+    /// size. This is which one the Size controls (and the preview) show; it starts on the
+    /// screen the app is on.
+    @State private var editsInnerScreen = false
+    @Environment(\.hasFoldingDisplay) private var hasFoldingDisplay
+
+    /// The settings for the screen being edited (the usual ones on every other device).
+    private var shownSettings: KeyboardSettings {
+        store.settings.forScreen(isInner: editsInnerScreen)
+    }
 
     /// The preview shows at the real keyboard height when it fits, but never takes more than
     /// about 45% of the screen, so the settings stay reachable on small screens such as the
     /// folded iPhone Duo.
     private var previewHeight: CGFloat {
-        min(store.settings.keyboardHeight, max(availableHeight * 0.45, 200))
+        min(shownSettings.keyboardHeight, max(availableHeight * 0.45, 200))
     }
 
     var body: some View {
@@ -34,13 +44,17 @@ struct CustomizeView: View {
                 settingsForm
             }
             .navigationTitle("Customize")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(TabTitleDisplayMode())
             // Keep the preview's words and settings in step with the app.
             .onChange(of: store.bank, initial: true) { _, bank in
                 previewState.bank = bank
             }
-            .onChange(of: store.settings, initial: true) { _, settings in
+            .onChange(of: shownSettings, initial: true) { _, settings in
                 previewState.settings = settings
+            }
+            // iPhone Duo: start on the screen the app is on (only the inner one has a fold).
+            .onGeometryChange(for: Bool.self) { $0.hasFoldingDisplay } action: { isInner in
+                editsInnerScreen = isInner
             }
             .onChange(of: horizontalSizeClass, initial: true) { _, sizeClass in
                 // Show the iPad's hide keyboard key in the preview on iPad.
@@ -64,7 +78,7 @@ struct CustomizeView: View {
                 .clipShape(.rect(cornerRadius: 16))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Keyboard preview")
-            Text(previewHeight < store.settings.keyboardHeight
+            Text(previewHeight < shownSettings.keyboardHeight
                  ? "Preview is shortened to fit. Changes show the next time the keyboard opens."
                  : "Changes show the next time the keyboard opens.")
                 .font(.caption2)
@@ -77,23 +91,59 @@ struct CustomizeView: View {
         .background(Color(.systemGroupedBackground))
     }
 
+    /// The keyboard height for the screen being edited. The inner screen follows the outer
+    /// one until it's changed.
+    private var keyboardHeight: Binding<Double> {
+        Binding(
+            get: { shownSettings.keyboardHeight },
+            set: { height in
+                if editsInnerScreen {
+                    store.settings.innerKeyboardHeight = height
+                } else {
+                    store.settings.keyboardHeight = height
+                }
+            }
+        )
+    }
+
+    /// The button size for the screen being edited.
+    private var tileSize: Binding<KeyboardSettings.TileSize> {
+        Binding(
+            get: { shownSettings.tileSize },
+            set: { size in
+                if editsInnerScreen {
+                    store.settings.innerTileSize = size
+                } else {
+                    store.settings.tileSize = size
+                }
+            }
+        )
+    }
+
     private var settingsForm: some View {
         @Bindable var store = store
 
         return Form {
-            Section("Size") {
+            Section {
+                if hasFoldingDisplay {
+                    Picker("Screen", selection: $editsInnerScreen) {
+                        Text("Outer Screen").tag(false)
+                        Text("Inner Screen").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 VStack(alignment: .leading) {
                     // Wraps onto two lines at large text sizes or on narrow screens.
                     ViewThatFits(in: .horizontal) {
-                        LabeledContent("Keyboard Height", value: "\(Int(store.settings.keyboardHeight)) pt")
+                        LabeledContent("Keyboard Height", value: "\(Int(shownSettings.keyboardHeight)) pt")
                         VStack(alignment: .leading) {
                             Text("Keyboard Height")
-                            Text("\(Int(store.settings.keyboardHeight)) pt")
+                            Text("\(Int(shownSettings.keyboardHeight)) pt")
                                 .foregroundStyle(.secondary)
                         }
                     }
                     Slider(
-                        value: $store.settings.keyboardHeight,
+                        value: keyboardHeight,
                         in: KeyboardSettings.heightRange(for: store.deviceKind),
                         step: 10
                     ) {
@@ -105,7 +155,7 @@ struct CustomizeView: View {
                     }
                 }
 
-                Picker("Button Size", selection: $store.settings.tileSize) {
+                Picker("Button Size", selection: tileSize) {
                     ForEach(KeyboardSettings.TileSize.allCases) { size in
                         Text(size.title)
                             .accessibilityLabel(size.accessibilityName)
@@ -114,6 +164,12 @@ struct CustomizeView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("buttonSizePicker")
+            } header: {
+                Text("Size")
+            } footer: {
+                if hasFoldingDisplay {
+                    Text("The inner and outer screens each keep their own keyboard height and button size. The keyboard switches when you fold or unfold.")
+                }
             }
 
             Section("Buttons") {
@@ -392,4 +448,27 @@ struct VoicePickerView: View {
         VoicePickerView()
     }
     .environment(WordBankStore())
+}
+
+/// The title style for the Customize and Settings tabs. Small on wide screens (iPad, the
+/// unfolded iPhone Duo). On phone-width screens Settings is large like Word Bank; Customize
+/// stays small (a large title looks odd above its keyboard preview) except on the folded
+/// iPhone Duo, where all three tab titles match.
+struct TabTitleDisplayMode: ViewModifier {
+    /// Large on every phone-width screen, not just the folded iPhone Duo.
+    var largeOnPhones = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.hasFoldingDisplay) private var hasFoldingDisplay
+
+    func body(content: Content) -> some View {
+        let isLarge = horizontalSizeClass == .compact && (largeOnPhones || hasFoldingDisplay)
+        content
+            .navigationBarTitleDisplayMode(isLarge ? .large : .inline)
+    }
+}
+
+extension EnvironmentValues {
+    /// True on a phone with a folding display (iPhone Duo), folded or not. Set once at the
+    /// app's root (ContentView), so screens know it from their first appearance.
+    @Entry var hasFoldingDisplay = false
 }

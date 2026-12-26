@@ -38,12 +38,19 @@ struct SettingsView: View {
                     } label: {
                         SettingsRow("Keyboard Setup Guide", systemImage: "keyboard")
                     }
-                    NavigationLink {
-                        OnDeviceAISettingsView(status: aiStatus)
-                    } label: {
+                    // Unsupported devices just show "Unsupported": there's nothing to set
+                    // on the On-Device AI page, so the row doesn't open it.
+                    if aiStatus == .notSupported {
                         SettingsRow("On-Device AI", systemImage: "sparkles", value: aiSummary, glows: true)
+                            .accessibilityIdentifier("onDeviceAILink")
+                    } else {
+                        NavigationLink {
+                            OnDeviceAISettingsView(status: aiStatus)
+                        } label: {
+                            SettingsRow("On-Device AI", systemImage: "sparkles", value: aiSummary, glows: true)
+                        }
+                        .accessibilityIdentifier("onDeviceAILink")
                     }
-                    .accessibilityIdentifier("onDeviceAILink")
                     SettingsRow("Language", systemImage: "globe", value: store.settings.language.displayName)
                 } header: {
                     Text("Keyboard")
@@ -131,7 +138,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(TabTitleDisplayMode(largeOnPhones: true))
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { aiStatus = PredictionRanker.status }
             }

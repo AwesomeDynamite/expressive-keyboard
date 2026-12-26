@@ -17,15 +17,25 @@ struct ContentView: View {
     @AppStorage("hasAgreedToPrivacyPolicy") private var hasAgreedToPrivacyPolicy = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Whether this is a phone with a folding display (iPhone Duo), folded or not. Remembered:
+    /// while folded the system doesn't report the fold, so it's learned the first time the
+    /// app sees it unfolded.
+    @AppStorage("deviceHasFoldingDisplay") private var hasFoldingDisplay = false
 
     var body: some View {
         tabs
+        .environment(\.hasFoldingDisplay, hasFoldingDisplay)
         // "Added to Favorites", "Moved to Recently Deleted", and the like.
         .modifier(ToastOverlay())
         // Folding or unfolding the iPhone Duo changes the screen size; re-check whether the
         // app should be held in portrait (see AppDelegate).
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             AppDelegate.refreshSupportedOrientations()
+        }
+        // Watched rather than read once: the fold isn't reported yet when the app first lays
+        // out, and isn't reported at all while folded.
+        .onGeometryChange(for: Bool.self) { $0.hasFoldingDisplay } action: { isFoldable in
+            if isFoldable { hasFoldingDisplay = true }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

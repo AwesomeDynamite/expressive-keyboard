@@ -152,7 +152,7 @@ struct WordBankSidebarView: View {
             }
         }
 
-        Section("Main") {
+        Section {
             row(.category(WordBank.favoritesCategoryID)) {
                 Label { Text("Favorites") } icon: { CategoryIcon(symbol: "⭐") }
             }
@@ -170,9 +170,11 @@ struct WordBankSidebarView: View {
                     Label { Text("Recently Deleted") } icon: { SymbolIcon(systemName: "trash") }
                 }
             }
+        } header: {
+            Text("Main").bold()
         }
 
-        Section("Categories") {
+        Section {
             ForEach(store.bank.categories) { category in
                 row(.category(category.id)) {
                     Label { Text(category.name) } icon: { CategoryIcon(symbol: category.symbol) }
@@ -216,6 +218,8 @@ struct WordBankSidebarView: View {
             } label: {
                 Label("Download More Words", systemImage: "arrow.down.circle.fill")
             }
+        } header: {
+            Text("Categories").bold()
         }
     }
 
