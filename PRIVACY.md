@@ -9,7 +9,7 @@ Expressive Keyboard is built so that what you say stays with you. The app and th
 ## Everything stays on your device
 
 - **Your word bank** (words, phrases, categories, favorites, and pictures you choose) and **your settings** are saved only on your device. The app and the keyboard share them with each other on your device, and nowhere else.
-- **Recently Deleted and Recently Added.** Words and phrases you delete are kept in the app's **Recently Deleted** for 30 days so you can recover them, then erased. **Recently Added** remembers when you added or downloaded words for 30 days. Both are saved only in the app on your device: they aren't shared with the keyboard or included in backups or shared word banks. You can delete items from Recently Deleted for good at any time.
+- **Recently Deleted and Recently Added.** Words and phrases you delete are kept in the app's **Recently Deleted** for 30 days so you can recover them, then erased. **Recently Added** remembers when you added or downloaded words for a week. Both are saved only in the app on your device: they aren't shared with the keyboard or included in backups or shared word banks. You can delete items from Recently Deleted for good at any time.
 - **Photos** you take or choose for a word are saved small on your device and never uploaded. The camera is used only when you tap Take Photo.
 - **What you type with the keyboard** is never sent or shared. To predict your next word, the keyboard learns from it on your device (see below).
 - **Full Access** is used only to speak words out loud, play key-press haptics, and read your word bank from the app. Expressive Keyboard doesn't use Full Access to send anything off your device. The keyboard works without Full Access, just without speech and haptics.

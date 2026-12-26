@@ -378,16 +378,24 @@ final class WordBankStore {
 
     // MARK: - Recently Added
 
-    /// How long words stay in Recently Added and Recently Deleted.
+    /// How long words stay in Recently Deleted.
     static let recentDays = 30
 
-    /// Words and phrases added in the last 30 days that are still in the word bank, newest first.
+    /// How long words stay in Recently Added: a week.
+    static let recentlyAddedDays = 7
+
+    /// The most words Recently Added shows; older ones drop off as new ones come in.
+    static let recentlyAddedLimit = 50
+
+    /// Words and phrases added in the last week that are still in the word bank, newest first.
     var recentlyAdded: [AACWord] {
         let all = bank.categories.flatMap(\.words) + bank.phrases
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return recentlyAddedDates
             .filter { !$0.hasExpired }
             .compactMap { byID[$0.wordID] }
+            .prefix(Self.recentlyAddedLimit)
+            .map { $0 }
     }
 
     private func noteAdded(_ ids: [AACWord.ID]) {
@@ -397,7 +405,7 @@ final class WordBankStore {
         let newIDs = Set(ids)
         recentlyAddedDates = Array(
             (added + recentlyAddedDates.filter { !newIDs.contains($0.wordID) && !$0.hasExpired })
-                .prefix(500)
+                .prefix(Self.recentlyAddedLimit)
         )
     }
 
@@ -502,7 +510,7 @@ struct AddedWord: Codable, Hashable {
     var addedAt: Date
 
     var hasExpired: Bool {
-        addedAt.addingTimeInterval(Double(WordBankStore.recentDays) * 86_400) < .now
+        addedAt.addingTimeInterval(Double(WordBankStore.recentlyAddedDays) * 86_400) < .now
     }
 }
 

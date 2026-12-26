@@ -1213,7 +1213,7 @@ private struct ColorLegend: View {
 
 // MARK: - Recently Added
 
-/// Words and phrases added in the last 30 days (downloaded, made, or saved from Phrase
+/// Words and phrases added in the last week (downloaded, made, or saved from Phrase
 /// Playground), newest first.
 struct RecentlyAddedView: View {
     @Environment(WordBankStore.self) private var store
@@ -1229,7 +1229,7 @@ struct RecentlyAddedView: View {
                 ContentUnavailableView {
                     Label("Nothing Added Recently", systemImage: "clock")
                 } description: {
-                    Text("Words you download or add, and phrases you save, show here for \(WordBankStore.recentDays) days.")
+                    Text("Words you download or add, and phrases you save, show here for a week.")
                 }
             } else {
                 WordGrid(words: words) { word in
