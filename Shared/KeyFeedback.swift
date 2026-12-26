@@ -60,9 +60,38 @@ extension View {
 struct KeyboardKeyButtonStyle: PrimitiveButtonStyle {
     /// The key's corner radius, so the shade matches its shape.
     var cornerRadius: CGFloat = WordTile.cornerRadius
+    /// How far past the visible key a touch still counts (see `KeyHitArea`).
+    var hitOutset = EdgeInsets()
 
     func makeBody(configuration: Configuration) -> some View {
-        KeyboardKeyBounce(configuration: configuration, cornerRadius: cornerRadius)
+        KeyboardKeyBounce(configuration: configuration, cornerRadius: cornerRadius, hitOutset: hitOutset)
+    }
+}
+
+/// A key's touch area: its frame grown by `outset`. Like the system keyboard, the gaps
+/// between keys (and the margin at the keyboard's edges) belong to the nearest key, so a
+/// touch that just misses a key still presses it instead of doing nothing.
+struct KeyHitArea: Shape {
+    var outset: EdgeInsets
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(
+            x: rect.minX - outset.leading,
+            y: rect.minY - outset.top,
+            width: rect.width + outset.leading + outset.trailing,
+            height: rect.height + outset.top + outset.bottom
+        ))
+    }
+
+    /// The outset for a key in a grid: half the gap on each side, so neighbors split the gap
+    /// between them, and the whole margin on a side that faces the keyboard's edge.
+    static func grid(column: Int, of columns: Int, gap: CGFloat, edgeMargin: CGFloat) -> EdgeInsets {
+        EdgeInsets(
+            top: gap / 2,
+            leading: column == 0 ? edgeMargin : gap / 2,
+            bottom: gap / 2,
+            trailing: column == columns - 1 ? edgeMargin : gap / 2
+        )
     }
 }
 
@@ -84,6 +113,7 @@ private struct KeyFlash: ViewModifier {
 private struct KeyboardKeyBounce: View {
     let configuration: PrimitiveButtonStyleConfiguration
     let cornerRadius: CGFloat
+    let hitOutset: EdgeInsets
     /// Goes up by one with every tap, playing the tap animation. Nothing else decides
     /// whether it plays, so no tap can be missed.
     @State private var taps = 0
@@ -97,12 +127,12 @@ private struct KeyboardKeyBounce: View {
             configuration.trigger()
         } label: {
             // The whole key is the touch area, whatever is under the finger (picture, words,
-            // or empty glass).
+            // or empty glass), plus the gaps around it.
             configuration.label
-                .contentShape(.rect(cornerRadius: cornerRadius))
+                .contentShape(KeyHitArea(outset: hitOutset))
         }
         .buttonStyle(KeyboardKeyPressStyle(cornerRadius: cornerRadius))
-        .contentShape(.rect(cornerRadius: cornerRadius))
+        .contentShape(KeyHitArea(outset: hitOutset))
         .keyframeAnimator(initialValue: 0.0, trigger: taps) { content, pulse in
             content
                 .modifier(KeyFlash(amount: pulse, cornerRadius: cornerRadius))
@@ -145,9 +175,11 @@ struct KeyboardChipButtonStyle: ButtonStyle {
 struct HoldToSelectButtonStyle: PrimitiveButtonStyle {
     var duration: Double
     var cornerRadius: CGFloat = WordTile.cornerRadius
+    var hitOutset = EdgeInsets()
 
     func makeBody(configuration: Configuration) -> some View {
         HoldToSelectKey(configuration: configuration, duration: duration, cornerRadius: cornerRadius)
+            .contentShape(KeyHitArea(outset: hitOutset))
     }
 }
 
@@ -212,10 +244,11 @@ extension View {
     func keyboardKeyStyle<Fallback: ButtonStyle>(
         holdDuration: Double,
         cornerRadius: CGFloat = WordTile.cornerRadius,
+        hitOutset: EdgeInsets = EdgeInsets(),
         fallback: Fallback
     ) -> some View {
         if holdDuration > 0 {
-            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius))
+            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius, hitOutset: hitOutset))
         } else {
             buttonStyle(fallback)
         }
@@ -226,10 +259,11 @@ extension View {
     func keyboardKeyStyle<Fallback: PrimitiveButtonStyle>(
         holdDuration: Double,
         cornerRadius: CGFloat = WordTile.cornerRadius,
+        hitOutset: EdgeInsets = EdgeInsets(),
         fallback: Fallback
     ) -> some View {
         if holdDuration > 0 {
-            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius))
+            buttonStyle(HoldToSelectButtonStyle(duration: holdDuration, cornerRadius: cornerRadius, hitOutset: hitOutset))
         } else {
             buttonStyle(fallback)
         }

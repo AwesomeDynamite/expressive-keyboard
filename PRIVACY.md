@@ -1,6 +1,6 @@
 # Expressive Keyboard Privacy Policy
 
-_Last updated: December 22, 2026_
+_Last updated: December 25, 2026_
 
 Expressive Keyboard is made by one person, Alexander Bindas, not a company or team. "I" and "me" in this policy mean the developer.
 
@@ -9,6 +9,7 @@ Expressive Keyboard is built so that what you say stays with you. The app and th
 ## Everything stays on your device
 
 - **Your word bank** (words, phrases, categories, favorites, and pictures you choose) and **your settings** are saved only on your device. The app and the keyboard share them with each other on your device, and nowhere else.
+- **Recently Deleted and Recently Added.** Words and phrases you delete are kept in the app's **Recently Deleted** for 30 days so you can recover them, then erased. **Recently Added** remembers when you added or downloaded words for 30 days. Both are saved only in the app on your device: they aren't shared with the keyboard or included in backups or shared word banks. You can delete items from Recently Deleted for good at any time.
 - **Photos** you take or choose for a word are saved small on your device and never uploaded. The camera is used only when you tap Take Photo.
 - **What you type with the keyboard** is never sent or shared. To predict your next word, the keyboard learns from it on your device (see below).
 - **Full Access** is used only to speak words out loud, play key-press haptics, and read your word bank from the app. Expressive Keyboard doesn't use Full Access to send anything off your device. The keyboard works without Full Access, just without speech and haptics.
@@ -24,6 +25,7 @@ The keyboard suggests the words you're likely to use next. Everything below happ
 - **Grammar and everyday words.** Built-in rules and word lists help suggestions make correct sentences. They run on your device and need no internet.
 - **On-Device AI (optional).** On iPhones and iPads that support Apple Intelligence, the keyboard can ask Apple's on-device model to pick the most natural next words. It runs entirely on your device and works offline. This is **Prediction Intelligence** in **Settings › On-Device AI**, and you can turn it off there. On devices without Apple Intelligence, or when it's off, the standard engine is used.
 - **Sentence Intelligence (optional).** On devices with Apple Intelligence, the keyboard can turn the words you've typed into complete, well-written sentences. To use the words you tend to use, it shows Apple's on-device model a few of the last sentences you sent. Those sentences are kept only on your device (in the keyboard's own storage), the last 15 at most, and are erased when you reset predictions or use **Settings › Reset Sentence Intelligence**. Nothing is sent anywhere.
+- **Phrase Intelligence (optional).** On devices with Apple Intelligence, the keyboard's **Intelligence** page also shows the words most likely to come next, with their pictures, so you can build a phrase one tap at a time. It's part of Prediction Intelligence (it's off whenever Prediction Intelligence is off) and is made from the same on-device predictions described above, using only the sentence you're typing and what the keyboard learned on your device. Nothing is saved beyond what the keyboard already learns, and nothing is sent anywhere. (A picture that isn't built in may be downloaded, as explained under **When the app uses the internet**.)
 - **Phrase Playground (optional).** In the app, Apple's on-device model can make phrase ideas. It uses only the topic you type (or the word you're adding), the ideas already on screen, and your saved phrases. Your saved phrases are used so it doesn't suggest a phrase you already have, and the app compares the ideas with your saved phrases on your device to leave out repeats. The ideas, and the ones you pick, are kept only in memory while Phrase Playground is open. When you start a new topic, the phrases you picked stay on screen. Nothing is saved until you tap Add, and closing without adding discards them. Nothing is sent anywhere.
 - You can turn each On-Device AI feature off in **Settings › On-Device AI** (or when first setting up the app). They're powered by Apple's on-device models through Apple Intelligence and appear only on devices that support it. See **On-Device AI can make mistakes** below.
 - **Turning it off or erasing it.** Turn off **Predict Next Word** in **Customize**, or erase what the keyboard learned with **Settings › Reset Learned Predictions**.

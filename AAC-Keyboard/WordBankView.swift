@@ -28,13 +28,9 @@ struct PhraseEditorRequest: Identifiable {
 }
 
 struct WordBankView: View {
-    /// On wide screens (iPad, unfolded iPhone Duo) the whole app lives in this split view:
-    /// Customize and Settings are buttons in the sidebar instead of separate tabs.
-    var showsAppSections = false
-
-    /// Sidebar selections for the app's other screens, alongside Phrases and the categories.
-    static let settingsID = UUID(uuidString: "5E771165-0000-4000-8000-000000000001")!
-    static let customizeID = UUID(uuidString: "5E771165-0000-4000-8000-000000000002")!
+    /// Sidebar selections for Recently Added and Recently Deleted, alongside the categories.
+    static let recentlyAddedID = UUID(uuidString: "5E771165-0000-4000-8000-000000000003")!
+    static let recentlyDeletedID = UUID(uuidString: "5E771165-0000-4000-8000-000000000004")!
 
     @Environment(WordBankStore.self) private var store
 
@@ -42,9 +38,6 @@ struct WordBankView: View {
     @State private var categoryEditor: CategoryEditorTarget?
     @State private var categoryPendingDeletion: AACCategory?
     @State private var searchText = ""
-    /// Whether the search field is active. The pinned Customize / Settings buttons step aside
-    /// while it is, so they don't collide with the search field and keyboard.
-    @State private var isSearchPresented = false
     @State private var wordEditor: WordEditorRequest?
     @State private var phraseEditor: PhraseEditorRequest?
     @State private var isShowingMoreWords = false
@@ -117,6 +110,19 @@ struct WordBankView: View {
                                 CategoryIcon(symbol: "🗣️")
                             }
                         }
+
+                        recentRow(
+                            "Recently Added",
+                            systemImage: "clock",
+                            count: store.recentlyAdded.count,
+                            id: Self.recentlyAddedID
+                        )
+                        recentRow(
+                            "Recently Deleted",
+                            systemImage: "trash",
+                            count: store.recentlyDeleted.count,
+                            id: Self.recentlyDeletedID
+                        )
                     }
 
                     Section("Categories") {
@@ -144,32 +150,19 @@ struct WordBankView: View {
                     }
                 }
             }
-            // Customize and Settings stay pinned at the bottom of the sidebar, always in reach.
-            // A safe-area bar (not just an inset) so the list blurs out under the buttons
-            // instead of showing through them. Sidebars don't show the edge effect by default,
-            // so turn it on for the bottom edge.
-            .adaptiveSafeAreaBar(edge: .bottom) {
-                if showsAppSections && !isSearchPresented {
-                    appButtons
-                }
-            }
-            .adaptiveSoftScrollEdge(for: .bottom)
             .onAppear {
                 // Open on something useful rather than an empty "Choose a Category" screen.
-                if showsAppSections, selectedCategoryID == nil {
+                if horizontalSizeClass == .regular, selectedCategoryID == nil {
                     selectedCategoryID = store.bank.favorites.isEmpty
                         ? WordBank.phrasesCategoryID
                         : WordBank.favoritesCategoryID
                 }
             }
-            .navigationTitle(showsAppSections ? "Expressive Keyboard" : "Word Bank")
-            // On wide screens, put the title on the same line as the buttons so the
-            // sidebar starts right at the top instead of under an empty band.
-            .toolbarTitleDisplayMode(showsAppSections ? .inlineLarge : .automatic)
+            .navigationTitle("Word Bank")
             .environment(\.editMode, editMode)
             // Hide the tab bar while editing so it doesn't cover the list.
             .toolbar(isEditing ? .hidden : .automatic, for: .tabBar)
-            .searchable(text: $searchText, isPresented: $isSearchPresented, placement: .sidebar, prompt: "Find or add a word")
+            .searchable(text: $searchText, placement: .sidebar, prompt: "Find or add a word")
             .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 340)
             .toolbar {
                 // On iPhone, leave these off once a category is open, or they linger as
@@ -194,10 +187,10 @@ struct WordBankView: View {
                 }
             }
         } detail: {
-            if selectedCategoryID == Self.settingsID {
-                SettingsView()
-            } else if selectedCategoryID == Self.customizeID {
-                CustomizeView()
+            if selectedCategoryID == Self.recentlyAddedID {
+                RecentlyAddedView()
+            } else if selectedCategoryID == Self.recentlyDeletedID {
+                RecentlyDeletedView()
             } else if selectedCategoryID == WordBank.favoritesCategoryID {
                 FavoritesDetailView(isEditing: $isEditing, selectedCategoryID: $selectedCategoryID, showsEditButton: detailShowsEditButton)
             } else if selectedCategoryID == WordBank.phrasesCategoryID {
@@ -248,60 +241,6 @@ struct WordBankView: View {
         horizontalSizeClass == .compact || columnVisibility == .detailOnly
     }
 
-    /// Customize and Settings buttons pinned under the sidebar list on wide screens.
-    private var appButtons: some View {
-        // At the largest text sizes, stack the buttons so their titles can grow instead
-        // of shrinking to fit side by side.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
-        return AdaptiveGlassContainer(spacing: 8) {
-            layout {
-                appButton("Customize", systemImage: "keyboard.badge.ellipsis.fill", id: Self.customizeID)
-                appButton("Settings", systemImage: "gearshape.fill", id: Self.settingsID)
-            }
-        }
-        // Line up with the search field under them (and the sidebar rows).
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, appButtonsBottomPadding)
-    }
-
-    /// The sidebar's search field floats at the bottom of the sidebar and reaches a little
-    /// above its safe area, so leave a clear gap or it covers (and steals taps from) the
-    /// bottom of the buttons.
-    private var appButtonsBottomPadding: CGFloat { 20 }
-
-    private func appButton(_ title: String, systemImage: String, id: UUID) -> some View {
-        let isSelected = selectedCategoryID == id
-        return Button {
-            open(id)
-        } label: {
-            // A tighter icon gap than a standard Label so both titles fit at full size in a
-            // narrow sidebar (like the unfolded iPhone Duo's). Only if there's still no room
-            // does the text shrink, rather than touch the capsule's edges. At accessibility
-            // text sizes the buttons are stacked, so the title can wrap and grow instead.
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                Text(title)
-            }
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
-                .padding(.horizontal, 6)
-                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .adaptiveGlass(
-                    isSelected ? .regular.tint(.accentColor).interactive() : .regular.interactive(),
-                    in: .capsule
-                )
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
     /// Whether the category list is showing: always beside the words on wide screens; on
     /// iPhone only until a category is opened on top of it.
     private var isListOnScreen: Bool {
@@ -317,6 +256,27 @@ struct WordBankView: View {
     private func open(_ id: AACCategory.ID) {
         selectedCategoryID = id
         preferredColumn = .detail
+    }
+
+    /// A sidebar row for Recently Added or Recently Deleted.
+    private func recentRow(_ title: LocalizedStringKey, systemImage: String, count: Int, id: UUID) -> some View {
+        SidebarRow(
+            isSelected: isShowingSelection && selectedCategoryID == id,
+            showsChevron: horizontalSizeClass == .compact
+        ) {
+            open(id)
+        } label: {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(title)
+                    Text(count.counted("item"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                SymbolIcon(systemName: systemImage)
+            }
+        }
     }
 
     private func categoryRow(_ category: AACCategory) -> some View {
@@ -491,15 +451,32 @@ private struct CategoryIcon: View {
     }
 }
 
+/// An SF Symbol in the same square as a category's emoji, so the rows line up.
+private struct SymbolIcon: View {
+    let systemName: String
+    @ScaledMetric(relativeTo: .title2) private var size: CGFloat = 32
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.tint)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Shared word grid
 
 /// An adaptive grid of word tiles used by category and phrases detail views.
 private struct WordGrid<MenuContent: View>: View {
     let words: [AACWord]
-    /// Multiplies the minimum tile width; phrases use wider tiles so their text fits.
-    var widthScale: CGFloat = 1
+    /// Phrases: tiles the same width as words, growing taller (a whole row at a time) when
+    /// a phrase needs more lines, instead of shrinking its text.
+    var growsToFitText = false
     /// When set, the grid is in selection mode and checkmarks show which words are selected.
     var selectedIDs: Set<AACWord.ID>? = nil
+    /// What tapping a tile does, for VoiceOver.
+    var tapHint: LocalizedStringKey = "Edit"
     let onTap: (AACWord) -> Void
     @ViewBuilder let menu: (AACWord) -> MenuContent
 
@@ -512,7 +489,7 @@ private struct WordGrid<MenuContent: View>: View {
             let isFolded = proxy.crossesDisplayDivision
             let count = GridMetrics.columnCount(
                 for: proxy.size.width - 32,
-                minTileWidth: (store.settings.tileSize.minWidth + 8) * widthScale,
+                minTileWidth: store.settings.tileSize.minWidth + 8,
                 spacing: spacing,
                 preferEven: isFolded
             )
@@ -520,24 +497,29 @@ private struct WordGrid<MenuContent: View>: View {
 
             ScrollView {
                 AdaptiveGlassContainer(spacing: spacing) {
-                    LazyVGrid(columns: columns, spacing: spacing) {
-                        ForEach(words) { word in
-                            Button {
-                                onTap(word)
-                            } label: {
-                                WordTile(
-                                    word: word,
-                                    settings: store.settings,
-                                    isSelected: selectedIDs.map { $0.contains(word.id) },
-                                    announcesKind: true
-                                )
+                    if growsToFitText {
+                        // A Grid (not lazy) so every tile in a row takes the row's height,
+                        // set by its longest phrase.
+                        Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
+                            ForEach(rows(of: count), id: \.first?.id) { row in
+                                GridRow {
+                                    ForEach(row) { word in
+                                        tile(word)
+                                    }
+                                    // Keep the last row's tiles the same width as the others.
+                                    ForEach(row.count..<count, id: \.self) { _ in
+                                        Color.clear
+                                            .gridCellUnsizedAxes(.vertical)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(selectedIDs == nil ? "Edit" : "Select")
-                            .accessibilityAddTraits(selectedIDs?.contains(word.id) == true ? .isSelected : [])
-                            .modifier(WordTileMenu(isEnabled: selectedIDs == nil, word: word) {
-                                menu(word)
-                            })
+                        }
+                    } else {
+                        LazyVGrid(columns: columns, spacing: spacing) {
+                            ForEach(words) { word in
+                                tile(word)
+                            }
                         }
                     }
                 }
@@ -549,12 +531,41 @@ private struct WordGrid<MenuContent: View>: View {
             .contentMargins(.bottom, selectedIDs == nil ? 0 : 60, for: .scrollContent)
         }
     }
+
+    /// The words split into rows of `count`.
+    private func rows(of count: Int) -> [[AACWord]] {
+        stride(from: 0, to: words.count, by: max(count, 1)).map {
+            Array(words[$0..<min($0 + max(count, 1), words.count)])
+        }
+    }
+
+    private func tile(_ word: AACWord) -> some View {
+        Button {
+            onTap(word)
+        } label: {
+            WordTile(
+                word: word,
+                settings: store.settings,
+                isSelected: selectedIDs.map { $0.contains(word.id) },
+                announcesKind: true,
+                isFavorite: store.isFavorite(word.id),
+                growsToFitText: growsToFitText
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(selectedIDs == nil ? tapHint : "Select")
+        .accessibilityAddTraits(selectedIDs?.contains(word.id) == true ? .isSelected : [])
+        .modifier(WordTileMenu(isEnabled: selectedIDs == nil, word: word, growsToFitText: growsToFitText) {
+            menu(word)
+        })
+    }
 }
 
 /// The touch-and-hold menu for a word tile, left off while picking words in edit mode.
 private struct WordTileMenu<MenuContent: View>: ViewModifier {
     let isEnabled: Bool
     let word: AACWord
+    var growsToFitText = false
     @ViewBuilder let menu: () -> MenuContent
 
     @Environment(WordBankStore.self) private var store
@@ -575,7 +586,12 @@ private struct WordTileMenu<MenuContent: View>: ViewModifier {
                     // a tile out of it for the menu (it stayed greyed out in place with a
                     // ring around it). Show a same-size copy of the tile on its own instead,
                     // which lifts above the dimmed screen like any other preview.
-                    WordTile(word: word, settings: store.settings)
+                    WordTile(
+                        word: word,
+                        settings: store.settings,
+                        isFavorite: store.isFavorite(word.id),
+                        growsToFitText: growsToFitText
+                    )
                         .frame(width: tileSize.width, height: tileSize.height)
                         .background(Color(.secondarySystemBackground))
                 }
@@ -1037,7 +1053,7 @@ struct PhrasesDetailView: View {
                     )
                 }
             } else {
-                WordGrid(words: phrases, widthScale: 2, selectedIDs: isEditing ? selection : nil) { phrase in
+                WordGrid(words: phrases, growsToFitText: true, selectedIDs: isEditing ? selection : nil) { phrase in
                     if isEditing {
                         selection.formSymmetricDifference([phrase.id])
                     } else {
@@ -1195,6 +1211,162 @@ private struct ColorLegend: View {
     }
 }
 
+// MARK: - Recently Added
+
+/// Words and phrases added in the last 30 days (downloaded, made, or saved from Phrase
+/// Playground), newest first.
+struct RecentlyAddedView: View {
+    @Environment(WordBankStore.self) private var store
+    @State private var wordEditor: WordEditorRequest?
+    @State private var phraseEditor: PhraseEditorRequest?
+    @State private var isConfirmingClear = false
+
+    var body: some View {
+        let words = store.recentlyAdded
+
+        Group {
+            if words.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing Added Recently", systemImage: "clock")
+                } description: {
+                    Text("Words you download or add, and phrases you save, show here for \(WordBankStore.recentDays) days.")
+                }
+            } else {
+                WordGrid(words: words) { word in
+                    edit(word)
+                } menu: { word in
+                    Button("Edit", systemImage: "pencil") {
+                        edit(word)
+                    }
+                    FavoriteMenuButton(wordID: word.id)
+                }
+            }
+        }
+        .navigationTitle("Recently Added")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Clear") { isConfirmingClear = true }
+                    .disabled(words.isEmpty)
+                    .confirmationDialog(
+                        Text("Clear Recently Added?"),
+                        isPresented: $isConfirmingClear,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Clear Recently Added") { store.clearRecentlyAdded() }
+                    } message: {
+                        Text("The words and phrases stay in your word bank.")
+                    }
+            }
+        }
+        .sheet(item: $wordEditor) { request in
+            WordEditorView(target: request.target, categoryID: request.categoryID)
+        }
+        .sheet(item: $phraseEditor) { request in
+            PhraseEditorView(target: request.target)
+        }
+    }
+
+    /// Opens the word editor for words, or the phrase builder for phrases.
+    private func edit(_ word: AACWord) {
+        if let categoryID = store.categoryID(containing: word.id) {
+            wordEditor = WordEditorRequest(target: .edit(word.id), categoryID: categoryID)
+        } else {
+            phraseEditor = PhraseEditorRequest(target: .edit(word.id))
+        }
+    }
+}
+
+// MARK: - Recently Deleted
+
+/// Deleted words and phrases from the last 30 days. Tap one to put it back where it was.
+struct RecentlyDeletedView: View {
+    @Environment(WordBankStore.self) private var store
+    @State private var isConfirmingDeleteAll = false
+    @State private var pendingPermanentDelete: DeletedWord?
+
+    var body: some View {
+        let items = store.recentlyDeleted
+
+        Group {
+            if items.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing Deleted Recently", systemImage: "trash")
+                } description: {
+                    Text("Words and phrases you delete stay here for \(WordBankStore.recentDays) days, so you can get them back.")
+                }
+            } else {
+                WordGrid(words: items.map(\.word), tapHint: "Recover") { word in
+                    store.recoverDeleted([word.id])
+                } menu: { word in
+                    if let item = items.first(where: { $0.id == word.id }) {
+                        Button("Recover to \(item.placeName)", systemImage: "arrow.uturn.backward") {
+                            store.recoverDeleted([item.id])
+                        }
+                        Button("Delete Now", systemImage: "trash", role: .destructive) {
+                            pendingPermanentDelete = item
+                        }
+                    }
+                }
+                .safeAreaInset(edge: .top) {
+                    Text("Tap to recover. Items are deleted for good after \(WordBankStore.recentDays) days.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                }
+            }
+        }
+        .navigationTitle("Recently Deleted")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Recover All", systemImage: "arrow.uturn.backward") {
+                        store.recoverDeleted(Set(items.map(\.id)))
+                    }
+                    Button("Delete All", systemImage: "trash", role: .destructive) {
+                        isConfirmingDeleteAll = true
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .disabled(items.isEmpty)
+                .confirmationDialog(
+                    Text("Delete \(items.count.counted("item")) for good?"),
+                    isPresented: $isConfirmingDeleteAll,
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete All", role: .destructive) {
+                        store.deletePermanently(Set(items.map(\.id)))
+                    }
+                } message: {
+                    Text("This can't be undone.")
+                }
+            }
+        }
+        .confirmationDialog(
+            Text("Delete “\(pendingPermanentDelete?.word.text ?? "")” for good?"),
+            isPresented: Binding(
+                get: { pendingPermanentDelete != nil },
+                set: { if !$0 { pendingPermanentDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Now", role: .destructive) {
+                if let item = pendingPermanentDelete {
+                    store.deletePermanently([item.id])
+                }
+                pendingPermanentDelete = nil
+            }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+}
+
 // MARK: - Reorder
 
 struct ReorderWordsView: View {
@@ -1233,4 +1405,3 @@ struct ReorderWordsView: View {
     WordBankView()
         .environment(WordBankStore())
 }
-

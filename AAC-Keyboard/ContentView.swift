@@ -7,26 +7,20 @@
 
 import SwiftUI
 
-/// Root of the app. On iPad everything lives in the Word Bank's sidebar, with Customize and
-/// Settings pinned under the categories, so there's no tab bar. On every iPhone, including
-/// the iPhone Duo folded or unfolded, the screens are tabs along the bottom.
+/// Root of the app: Word Bank, Customize, and Settings tabs. iPhone (including the iPhone Duo,
+/// folded or unfolded) shows them along the bottom; iPad shows them as the floating tab bar
+/// at the top, like Apple's own iPad apps, with the Word Bank's category sidebar below.
 /// The first time the app opens, a setup guide walks through adding the keyboard.
 struct ContentView: View {
     @Environment(WordBankStore.self) private var store
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("hasAgreedToPrivacyPolicy") private var hasAgreedToPrivacyPolicy = false
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        Group {
-            if horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad {
-                // iPad: one sidebar holds everything, no tab bar.
-                WordBankView(showsAppSections: true)
-            } else {
-                tabs
-            }
-        }
+        tabs
+        // "Added to Favorites", "Moved to Recently Deleted", and the like.
+        .modifier(ToastOverlay())
         // Folding or unfolding the iPhone Duo changes the screen size; re-check whether the
         // app should be held in portrait (see AppDelegate).
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
@@ -62,7 +56,7 @@ struct ContentView: View {
         }
     }
 
-    /// iPhone (including the iPhone Duo) and narrow iPad windows: tabs along the bottom.
+    /// Tabs along the bottom on iPhone, and at the top on iPad.
     private var tabs: some View {
         TabView {
             Tab("Word Bank", systemImage: "square.grid.2x2.fill") {
@@ -76,6 +70,89 @@ struct ContentView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
+    }
+}
+
+// MARK: - Toast
+
+/// Shows the store's message in the middle of the screen for a couple of seconds, like the
+/// system's own confirmations, with a haptic and a little shake. VoiceOver reads it out.
+/// It never blocks touches.
+private struct ToastOverlay: ViewModifier {
+    @Environment(WordBankStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if let toast = store.toast {
+                    ToastView(toast: toast)
+                        .id(toast.id)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.85).combined(with: .opacity)
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0.3), value: store.toast?.id)
+            .sensoryFeedback(trigger: store.toast?.id) { _, newID in
+                guard newID != nil, let toast = store.toast else { return nil }
+                return toast.isPositive ? .success : .impact(weight: .medium)
+            }
+            .task(id: store.toast?.id) {
+                guard let toast = store.toast else { return }
+                AccessibilityNotification.Announcement(toast.message).post()
+                // Long enough to read; VoiceOver users hear it straight away.
+                try? await Task.sleep(for: .seconds(2.2))
+                guard !Task.isCancelled, store.toast?.id == toast.id else { return }
+                store.toast = nil
+            }
+    }
+}
+
+private struct ToastView: View {
+    let toast: AppToast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Goes up once the toast appears, to shake it.
+    @State private var shakes = 0
+
+    var body: some View {
+        // Read here, on the main actor; the animation closure below can't read the environment.
+        let shakeAmount = reduceMotion ? 0.0 : 1.0
+        return VStack(spacing: 10) {
+            Image(systemName: toast.systemImage)
+                .font(.largeTitle.weight(.semibold))
+                .foregroundStyle(iconStyle)
+                .symbolEffect(.bounce, value: shakes)
+            Text(toast.message)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 22)
+        .frame(minWidth: 180, maxWidth: 280)
+        .adaptiveGlass(.regular, in: .rect(cornerRadius: 28))
+        // A quick side-to-side shake as it appears, felt along with the haptic.
+        .keyframeAnimator(initialValue: 0.0, trigger: shakes) { content, offset in
+            // No shake with Reduce Motion.
+            content.offset(x: offset * shakeAmount)
+        } keyframes: { _ in
+            CubicKeyframe(-7.0, duration: 0.06)
+            CubicKeyframe(6.0, duration: 0.08)
+            CubicKeyframe(-4.0, duration: 0.08)
+            CubicKeyframe(2.0, duration: 0.07)
+            CubicKeyframe(0.0, duration: 0.07)
+        }
+        .onAppear { shakes += 1 }
+        .padding()
+        .accessibilityHidden(true)
+    }
+
+    /// Stars are yellow; everything else uses the app's tint.
+    private var iconStyle: AnyShapeStyle {
+        toast.systemImage.hasPrefix("star") ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(TintShapeStyle())
     }
 }
 

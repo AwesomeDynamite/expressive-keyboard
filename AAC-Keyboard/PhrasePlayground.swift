@@ -21,6 +21,9 @@ struct PhrasePlaygroundView: View {
     @Environment(WordBankStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Icon and emoji sizes that grow with the person's text size (Dynamic Type).
+    @ScaledMetric(relativeTo: .largeTitle) private var headerSymbolSize: CGFloat = 56
+    @ScaledMetric(relativeTo: .largeTitle) private var ideaEmojiSize: CGFloat = 40
 
     @State private var ideas: [IntelligenceFeatures.PhraseIdea] = []
     /// Phrases the person picked, in the order they picked them.
@@ -145,7 +148,7 @@ struct PhrasePlaygroundView: View {
     private var welcome: some View {
         VStack(spacing: 16) {
             Image(systemName: "sparkles")
-                .font(.system(size: 56))
+                .font(.system(size: headerSymbolSize))
                 .foregroundStyle(
                     LinearGradient(colors: AppleIntelligenceText.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
@@ -252,7 +255,7 @@ struct PhrasePlaygroundView: View {
         } label: {
             VStack(spacing: 10) {
                 Text(idea.emoji)
-                    .font(.system(size: 40))
+                    .font(.system(size: ideaEmojiSize))
                     .accessibilityHidden(true)
                 Text(idea.text)
                     .font(.body.weight(.medium))
@@ -419,6 +422,8 @@ private struct BesideFold: ViewModifier {
 /// glass while ideas are made. Its animations are cheap
 /// (no per-frame redraw), so many can show at once. Still with Reduce Motion.
 private struct PhrasePlaceholderCard: View {
+    /// Grows with the person's text size, like the "Generating" label under it.
+    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 30
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var isBright = false
@@ -427,7 +432,7 @@ private struct PhrasePlaceholderCard: View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         VStack(spacing: 8) {
             Image(systemName: "sparkles")
-                .font(.system(size: 30, weight: .semibold))
+                .font(.system(size: symbolSize, weight: .semibold))
                 .symbolEffect(.variableColor.iterative.reversing, options: .repeating, isActive: !reduceMotion)
             Text("Generating")
                 .font(.headline)

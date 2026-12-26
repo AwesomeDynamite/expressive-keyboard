@@ -15,9 +15,7 @@
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
-				<!-- Settings only this app reads (setup guide, recent pictogram searches). -->
 				<string>CA92.1</string>
-				<!-- The word bank and settings shared with the keyboard through the App Group. -->
 				<string>1C8F.1</string>
 			</array>
 		</dict>
@@ -26,7 +24,6 @@
 			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
-				<!-- Checks when the saved ARASAAC keyword list (in the app's own container) was downloaded. -->
 				<string>C617.1</string>
 			</array>
 		</dict>

@@ -12,9 +12,10 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     /// The privacy policy, hosted on GitHub Pages from PRIVACY.md.
     static let privacyPolicyURL = URL(string: "https://awesomedynamite.github.io/expressive-keyboard/PRIVACY.html")!
+    /// The app's source code.
+    static let sourceCodeURL = URL(string: "https://github.com/AwesomeDynamite/expressive-keyboard")!
 
     @Environment(WordBankStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     /// Whether this device supports Apple Intelligence, checked again when the app comes
     /// back (the person may have turned it on in the Settings app).
@@ -29,15 +30,34 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Laid out like Customize and the system Settings app: short rows with an
+                // icon, details on their own pages, and the credits at the bottom.
+                Section("Keyboard") {
+                    Button {
+                        isShowingSetupGuide = true
+                    } label: {
+                        SettingsRow("Keyboard Setup Guide", systemImage: "keyboard")
+                    }
+                    NavigationLink {
+                        OnDeviceAISettingsView(status: aiStatus)
+                    } label: {
+                        SettingsRow("On-Device AI", systemImage: "sparkles", value: aiSummary)
+                    }
+                    .accessibilityIdentifier("onDeviceAILink")
+                    SettingsRow("Language", systemImage: "globe", value: store.settings.language.displayName)
+                }
+
                 Section {
                     ShareLink(
                         item: WordBankBackup(bank: store.bank),
                         preview: SharePreview("Expressive Keyboard Word Bank", image: Image(systemName: "square.grid.2x2.fill"))
                     ) {
-                        Label("Back Up or Share Word Bank", systemImage: "square.and.arrow.up")
+                        SettingsRow("Back Up or Share Word Bank", systemImage: "square.and.arrow.up")
                     }
-                    Button("Import Word Bank…", systemImage: "square.and.arrow.down") {
+                    Button {
                         isImporting = true
+                    } label: {
+                        SettingsRow("Import Word Bank…", systemImage: "square.and.arrow.down")
                     }
                     // Attached to the button so on iPad and iPhone Duo it points at it.
                     .confirmationDialog(
@@ -61,7 +81,7 @@ struct SettingsView: View {
                     NavigationLink {
                         MoreWordsView()
                     } label: {
-                        Label("Download More Words", systemImage: "arrow.down.circle")
+                        SettingsRow("Download More Words", systemImage: "arrow.down.circle")
                     }
                 } header: {
                     Text("Word Bank")
@@ -69,36 +89,34 @@ struct SettingsView: View {
                     Text("Save a backup to Files, or send your words to a family member, teacher, or therapist.")
                 }
 
-                Section {
-                    Button("Keyboard Setup Guide", systemImage: "keyboard") {
-                        isShowingSetupGuide = true
-                    }
-                } header: {
-                    Text("Keyboard")
-                } footer: {
-                    Text("Walks through adding Expressive Keyboard and turning on Full Access again.")
-                }
-
-                AppleIntelligenceSection(status: aiStatus)
-
-                Section {
-                    LabeledContent("Language", value: store.settings.language.displayName)
+                Section("Support") {
                     if let url = Feedback.emailURL(for: .feature) {
                         Link(destination: url) {
-                            Label("Request a Feature", systemImage: "lightbulb")
+                            SettingsRow("Request a Feature", systemImage: "lightbulb", opensElsewhere: true)
                         }
                     }
                     if let url = Feedback.emailURL(for: .bug) {
                         Link(destination: url) {
-                            Label("Report a Bug", systemImage: "ladybug")
+                            SettingsRow("Report a Bug", systemImage: "ladybug", opensElsewhere: true)
                         }
                     }
+                    Link(destination: Self.sourceCodeURL) {
+                        SettingsRow("Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right", opensElsewhere: true)
+                    }
+                    .accessibilityIdentifier("sourceCodeLink")
                     Link(destination: Self.privacyPolicyURL) {
-                        Label("Privacy Policy", systemImage: "hand.raised")
+                        SettingsRow("Privacy Policy", systemImage: "hand.raised", opensElsewhere: true)
                     }
                     .accessibilityIdentifier("privacyPolicyLink")
-                } header: {
-                    Text("Other")
+                }
+
+                Section {
+                    NavigationLink {
+                        ResetSettingsView(options: resetOptions, perform: reset)
+                    } label: {
+                        SettingsRow("Reset", systemImage: "arrow.counterclockwise")
+                    }
+                    .accessibilityIdentifier("resetLink")
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("More languages coming soon!")
@@ -106,21 +124,11 @@ struct SettingsView: View {
                         ARASAACLogo()
                         Text("Pictographic symbols are the property of the Government of Aragón and were created by Sergio Palao for [ARASAAC](https://arasaac.org), which distributes them under the [Creative Commons BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/4.0/) license.")
                     }
-                }
-
-                Section {
-                    ForEach(resetOptions) { option in
-                        ResetButton(option: option) { reset(option) }
-                    }
-                } header: {
-                    Text("Reset")
-                } footer: {
-                    Text("Reset Everything puts the app back the way it was when you first installed it.")
+                    .padding(.top, 8)
                 }
             }
             .navigationTitle("Settings")
-            // Beside the iPad sidebar, keep the title on the button line to save space at the top.
-            .toolbarTitleDisplayMode(horizontalSizeClass == .regular ? .inlineLarge : .automatic)
+            .navigationBarTitleDisplayMode(.inline)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { aiStatus = PredictionRanker.status }
             }
@@ -148,6 +156,18 @@ struct SettingsView: View {
         }
     }
 
+    /// The On-Device AI row's value: how many of its features are on, or why there are none.
+    private var aiSummary: String {
+        switch aiStatus {
+        case .notSupported: return String(localized: "Unsupported")
+        case .turnedOff, .notReady: return String(localized: "Unavailable")
+        case .available:
+            let on = [store.settings.useAppleIntelligence, store.settings.useQuickWording, store.settings.usePhrasePlayground]
+                .filter { $0 }.count
+            return on == 0 ? String(localized: "Off") : String(localized: "\(on) On")
+        }
+    }
+
     /// Every reset, with the Apple Intelligence ones only while those features are on.
     private var resetOptions: [ResetOption] {
         ResetOption.allCases.filter { option in
@@ -169,6 +189,87 @@ struct SettingsView: View {
         case .sentenceIntelligence: store.resetSentenceIntelligence()
         case .everything: store.resetEverything()
         }
+    }
+}
+
+/// A Settings row: an icon in the app's tint and the title in the normal text color (not
+/// link blue), like the rows in Customize and the system Settings app. Rows that open
+/// another app or the web show a small arrow.
+private struct SettingsRow: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    var value: String?
+    var opensElsewhere = false
+
+    init(_ title: LocalizedStringKey, systemImage: String, value: String? = nil, opensElsewhere: Bool = false) {
+        self.title = title
+        self.systemImage = systemImage
+        self.value = value
+        self.opensElsewhere = opensElsewhere
+    }
+
+    var body: some View {
+        // Read as one item by VoiceOver, e.g. "On-Device AI, 3 On".
+        HStack {
+            Label {
+                // `Color.primary`, not `.primary`: inside a button `.primary` means the tint.
+                Text(title)
+                    .foregroundStyle(Color.primary)
+            } icon: {
+                Image(systemName: systemImage)
+                    .foregroundStyle(.tint)
+            }
+            Spacer()
+            if let value {
+                Text(value)
+                    .foregroundStyle(Color.secondary)
+            }
+            if opensElsewhere {
+                Image(systemName: "arrow.up.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Settings › On-Device AI: the features' switches and descriptions.
+private struct OnDeviceAISettingsView: View {
+    let status: PredictionRanker.Status
+
+    var body: some View {
+        Form {
+            AppleIntelligenceSection(status: status)
+        }
+        .navigationTitle("On-Device AI")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings › Reset: every reset, each asking before it does anything.
+private struct ResetSettingsView: View {
+    let options: [ResetOption]
+    let perform: (ResetOption) -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(options.filter { $0 != .everything }) { option in
+                    ResetButton(option: option) { perform(option) }
+                }
+            } footer: {
+                Text("Each reset asks first. Learned predictions and On-Device AI resets take effect the next time the keyboard opens.")
+            }
+            Section {
+                ResetButton(option: .everything) { perform(.everything) }
+            } footer: {
+                Text("Reset Everything puts the app back the way it was when you first installed it.")
+            }
+        }
+        .navigationTitle("Reset")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -200,7 +301,7 @@ private struct AppleIntelligenceSection: View {
             Section {
                 featureToggle(
                     "Prediction Intelligence",
-                    detail: "Understands your whole sentence to pick the most natural next words, and gives you more word options to choose from. The standard engine uses grammar rules and the words you've used, and works on every device.",
+                    detail: "Understands your whole sentence to pick the most natural next words, and gives you more word options to choose from. It also shows Phrase Intelligence (likely next words with pictures) on the keyboard's Intelligence page. The standard engine uses grammar rules and the words you've used, and works on every device.",
                     isOn: $store.settings.useAppleIntelligence,
                     needsPredictions: true,
                     identifier: "predictionIntelligenceToggle"

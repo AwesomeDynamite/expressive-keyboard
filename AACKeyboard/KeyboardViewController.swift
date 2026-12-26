@@ -171,6 +171,13 @@ class KeyboardViewController: UIInputViewController {
         super.viewDidAppear(animated)
         // The window (and so the screen size) is known now.
         heightConstraint?.constant = keyboardHeight
+        // iOS watches the left and right edges of the screen for its own gestures and holds
+        // back touches there until it knows they aren't one. In a keyboard that made keys at
+        // the edges slow or dead (worst on iPad). Let those touches through immediately, as
+        // the system keyboard does; the system gestures still work.
+        for recognizer in view.window?.gestureRecognizers ?? [] {
+            recognizer.delaysTouchesBegan = false
+        }
     }
 
     override func viewWillLayoutSubviews() {
@@ -314,8 +321,11 @@ class KeyboardViewController: UIInputViewController {
         // page); only ready sentences make it glow.
         setIfChanged(\.showsIntelligenceButton, canUseIntelligence
             && (state.settings.useAppleIntelligence || state.settings.useQuickWording))
-        // The grammatically fitting next words for the Apple Intelligence page.
-        setIfChanged(\.intelligentWords, state.showsIntelligenceButton ? candidates : [])
+        // Leave the Intelligence page if it's no longer offered (both features turned off).
+        if !state.showsIntelligenceButton { setIfChanged(\.isShowingIntelligence, false) }
+        // The grammatically fitting next words for the Intelligence page's Phrase Intelligence,
+        // which is part of Prediction Intelligence (none while that's turned off).
+        setIfChanged(\.intelligentWords, state.showsIntelligenceButton && state.settings.useAppleIntelligence ? candidates : [])
         guard canUseIntelligence, state.settings.useQuickWording else { return }
 
         let sentence = WordPredictor.currentSentence(in: context)

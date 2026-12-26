@@ -232,6 +232,9 @@ struct AACKeyboardView: View {
             }
         }
         .frame(height: Self.suggestionBarHeight)
+        // The outer slots reach the keyboard's edges, so a tap in the side margin still
+        // picks the word, like the system keyboard's predictions.
+        .padding(.horizontal, -spacing)
     }
 
     /// How many places the suggestion bar has.
@@ -257,12 +260,15 @@ struct AACKeyboardView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
         }
-        .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 8, fallback: SuggestionButtonStyle())
+        // The same key style as the word tiles: the slot shades the moment a finger lands
+        // and every tap, however quick, flashes. The slot keeps its identity when the
+        // suggestions change (no `.id(word.id)`), so a tap that lands while Prediction
+        // Intelligence swaps the words isn't cancelled.
+        .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle(cornerRadius: 10))
         .accessibilityLabel(word.text)
         .accessibilityHint("Suggested word")
         .accessibilityAddTraits(.isKeyboardKey)
         .accessibilityShowsLargeContentViewer { Text(word.text) }
-        .id(word.id)
     }
 
     // MARK: - Category bar
@@ -287,11 +293,14 @@ struct AACKeyboardView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 2)
+                // Inset to line up with the keys; the bar itself reaches the keyboard's edges,
+                // so chips scroll right to the edge and the end chips' margins are tappable.
+                .padding(.horizontal, 2 + spacing)
                 .padding(.vertical, 2)
             }
         }
         .scrollIndicators(.hidden)
+        .padding(.horizontal, -spacing)
         .fixedSize(horizontal: false, vertical: true)
         // The chips' taller tap areas overlap the gaps above and below the bar instead of
         // making it taller, so the word grid keeps its room.
@@ -391,9 +400,16 @@ struct AACKeyboardView: View {
             state.isShowingIntelligence.toggle()
             if state.isShowingIntelligence { state.isShowingSymbols = false }
         } label: {
-            Image(systemName: "sparkles")
+            // The sparkle plus a word makes a bigger, clearer target than the icon alone.
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .accessibilityHidden(true)
+                Text("Intelligence")
+            }
             .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
             .padding(.vertical, 6)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             // Interactive Liquid Glass does the press animation itself (no custom bounce).
@@ -410,12 +426,13 @@ struct AACKeyboardView: View {
             .contentShape(.rect)
         }
         .buttonStyle(KeyboardChipButtonStyle())
-        .accessibilityLabel("On-Device AI")
+        // Matches the visible word, so Voice Control's "Tap Intelligence" works.
+        .accessibilityLabel("Intelligence")
         .accessibilityValue(state.intelligentSuggestions.isEmpty ? "" : "Suggestions ready")
         .accessibilityHint("Shows full sentences and the words likely to come next")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
-            Label("On-Device AI", systemImage: "sparkles")
+            Label("Intelligence", systemImage: "sparkles")
         }
     }
 
@@ -442,38 +459,37 @@ struct AACKeyboardView: View {
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
-                    intelligenceHeader("Phrase Intelligence")
-                    if state.isRankingSuggestions {
-                        // Apple Intelligence is choosing: one glowing panel where the words will go.
-                        IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
-                            .frame(height: state.settings.tileSize.height * 2 + spacing)
-                            .padding(2)
-                    } else if state.intelligentWords.isEmpty {
-                        Text("Nothing to identify")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-                    } else {
-                        // No glass container: it draws all the glass itself, so a pressed key's glass
-                        // wouldn't grow together with its picture and words.
-                        Group {
-                            LazyVGrid(columns: columns, spacing: spacing) {
-                                ForEach(state.intelligentWords) { word in
-                                    Button(action: guarded { actions.insertWord(word) }) {
-                                        WordTile(word: word, settings: state.settings, isInteractive: false)
+                    // Phrase Intelligence is part of Prediction Intelligence: with that turned
+                    // off in Settings › On-Device AI, the section isn't shown at all.
+                    if state.settings.useAppleIntelligence {
+                        intelligenceHeader("Phrase Intelligence")
+                        if state.isRankingSuggestions {
+                            // Apple Intelligence is choosing: one glowing panel where the words will go.
+                            IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
+                                .frame(height: state.settings.tileSize.height * 2 + spacing)
+                                .padding(2)
+                        } else if state.intelligentWords.isEmpty {
+                            Text("Nothing to identify")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+                        } else {
+                            // No glass container: it draws all the glass itself, so a pressed key's glass
+                            // wouldn't grow together with its picture and words.
+                            Group {
+                                LazyVGrid(columns: columns, spacing: spacing) {
+                                    ForEach(Array(state.intelligentWords.enumerated()), id: \.element.id) { index, word in
+                                        wordKey(word, column: index % count, of: count)
                                     }
-                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, fallback: KeyboardKeyButtonStyle())
-                                    .accessibilityAddTraits(.isKeyboardKey)
-                                    .accessibilityShowsLargeContentViewer { Text(word.text) }
                                 }
+                                .padding(Self.gridInset)
                             }
-                            .padding(2)
-                        }
-                        // Pictures that aren't bundled come from ARASAAC while this page is open.
-                        .task(id: state.intelligentWords.map(\.id)) {
-                            await state.loadQuickPictures()
+                            // Pictures that aren't bundled come from ARASAAC while this page is open.
+                            .task(id: state.intelligentWords.map(\.id)) {
+                                await state.loadQuickPictures()
+                            }
                         }
                     }
                     // Full sentences come last, below the predicted words.
@@ -481,9 +497,12 @@ struct AACKeyboardView: View {
                         intelligenceSection("Sentence Intelligence", suggestions: state.intelligentSuggestions)
                     }
                 }
+                .padding(.horizontal, spacing)
                 .background(ImmediateKeyTouches())
             }
             .scrollIndicators(.hidden)
+            // Reaches the keyboard's edges, like the word grid.
+            .padding(.horizontal, -spacing)
         }
     }
 
@@ -491,46 +510,60 @@ struct AACKeyboardView: View {
 
     /// A scrolling page of punctuation and symbols, grouped like the system keyboard's symbol pages.
     private var symbolsGrid: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(KeyboardSymbols.groups) { group in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(group.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 4)
-                            .accessibilityAddTraits(.isHeader)
-                        // No glass container: it draws all the glass itself, so a pressed key's glass
-                        // wouldn't grow together with its picture and words.
-                        Group {
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 40, maximum: 64), spacing: spacing)],
-                                spacing: spacing
-                            ) {
-                                ForEach(group.symbols, id: \.self) { symbol in
-                                    Button(action: guarded { actions.insertSymbol(symbol) }) {
-                                        Text(symbol)
-                                            .font(.title3)
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                            // Not interactive glass, for the same reason as the word tiles.
-                                            .adaptiveGlass(.regular, in: .rect(cornerRadius: 10))
-                                            .contentShape(.rect(cornerRadius: 10))
-                                    }
-                                    .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle(cornerRadius: 10))
-                                    .accessibilityLabel(KeyboardSymbols.spokenName(for: symbol))
-                                    // VoiceOver treats these like typing keys (touch typing works).
-                                    .accessibilityAddTraits(.isKeyboardKey)
-                                    .accessibilityShowsLargeContentViewer { Text(symbol) }
+        GeometryReader { proxy in
+            // As many columns of at least 40 pt as fit, like an adaptive grid, but counted
+            // so the keys in the outer columns know to reach out to the keyboard's edges.
+            let count = max(1, Int((proxy.size.width - Self.gridInset * 2 + spacing) / (40 + spacing)))
+            let columns = Array(repeating: GridItem(.flexible(minimum: 40, maximum: 64), spacing: spacing), count: count)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(KeyboardSymbols.groups) { group in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(group.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                                .accessibilityAddTraits(.isHeader)
+                            // No glass container: it draws all the glass itself, so a pressed key's glass
+                            // wouldn't grow together with its picture and words.
+                            LazyVGrid(columns: columns, spacing: spacing) {
+                                ForEach(Array(group.symbols.enumerated()), id: \.element) { index, symbol in
+                                    symbolKey(symbol, column: index % count, of: count)
                                 }
                             }
-                            .padding(2)
+                            .padding(Self.gridInset)
                         }
                     }
                 }
+                .padding(.horizontal, spacing)
+                .background(ImmediateKeyTouches())
             }
-            .background(ImmediateKeyTouches())
+            .scrollIndicators(.hidden)
+            // Reaches the keyboard's edges, like the word grid.
+            .padding(.horizontal, -spacing)
         }
-        .scrollIndicators(.hidden)
+    }
+
+    private func symbolKey(_ symbol: String, column: Int, of columns: Int) -> some View {
+        let outset = KeyHitArea.grid(column: column, of: columns, gap: spacing, edgeMargin: spacing + Self.gridInset)
+        return Button(action: guarded { actions.insertSymbol(symbol) }) {
+            Text(symbol)
+                .font(.title3)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                // Not interactive glass, for the same reason as the word tiles.
+                .adaptiveGlass(.regular, in: .rect(cornerRadius: 10))
+        }
+        .keyboardKeyStyle(
+            holdDuration: state.settings.holdDuration,
+            cornerRadius: 10,
+            hitOutset: outset,
+            fallback: KeyboardKeyButtonStyle(cornerRadius: 10, hitOutset: outset)
+        )
+        .accessibilityLabel(KeyboardSymbols.spokenName(for: symbol))
+        // VoiceOver treats these like typing keys (touch typing works).
+        .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityShowsLargeContentViewer { Text(symbol) }
     }
 
     // MARK: - Word grid
@@ -557,16 +590,12 @@ struct AACKeyboardView: View {
                     // wouldn't grow together with its picture and words.
                     Group {
                         LazyVGrid(columns: columns, spacing: spacing) {
-                            ForEach(category.words) { word in
-                                Button(action: guarded { actions.insertWord(word) }) {
-                                    WordTile(word: word, settings: state.settings, isInteractive: false)
-                                }
-                                .keyboardKeyStyle(holdDuration: state.settings.holdDuration, fallback: KeyboardKeyButtonStyle())
-                                .accessibilityAddTraits(.isKeyboardKey)
-                                .accessibilityShowsLargeContentViewer { Text(word.text) }
+                            ForEach(Array(category.words.enumerated()), id: \.element.id) { index, word in
+                                wordKey(word, column: index % count, of: count)
                             }
                         }
-                        .padding(2)
+                        .padding(Self.gridInset)
+                        .padding(.horizontal, spacing)
                     }
                 } else {
                     Text("No words yet. Add some in the Expressive Keyboard app.")
@@ -578,8 +607,30 @@ struct AACKeyboardView: View {
                 .background(ImmediateKeyTouches())
             }
             .scrollIndicators(.hidden)
+            // The scroll view reaches the keyboard's edges (its content is inset back), so
+            // touches in the side margins reach the keys in the outer columns.
+            .padding(.horizontal, -spacing)
         }
         .id(selectedCategory?.id) // Reset scroll position when switching categories.
+    }
+
+    /// Room around a grid of keys so a pressed key can grow without being cut off.
+    private static let gridInset: CGFloat = 2
+
+    /// A word or Phrase Intelligence key whose touch area covers the gaps around it and,
+    /// in the outer columns, the margin out to the keyboard's edge.
+    private func wordKey(_ word: AACWord, column: Int, of columns: Int) -> some View {
+        let outset = KeyHitArea.grid(column: column, of: columns, gap: spacing, edgeMargin: spacing + Self.gridInset)
+        return Button(action: guarded { actions.insertWord(word) }) {
+            WordTile(word: word, settings: state.settings, isInteractive: false)
+        }
+        .keyboardKeyStyle(
+            holdDuration: state.settings.holdDuration,
+            hitOutset: outset,
+            fallback: KeyboardKeyButtonStyle(hitOutset: outset)
+        )
+        .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityShowsLargeContentViewer { Text(word.text) }
     }
 
     // MARK: - Bottom row
@@ -605,7 +656,7 @@ struct AACKeyboardView: View {
         CenteredSpaceBarLayout(spacing: spacing) {
             HStack(spacing: spacing) {
                 if state.showsGlobeKey {
-                    key("globe", label: "Next keyboard", spokenNames: ["Next keyboard", "Globe"], action: actions.nextKeyboard)
+                    key("globe", label: "Next keyboard", spokenNames: ["Next keyboard", "Globe"], reachesEdge: .leading, action: actions.nextKeyboard)
                 }
                 symbolsKey
                 if showsSpeechToggle {
@@ -624,7 +675,7 @@ struct AACKeyboardView: View {
                     .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity, minHeight: Self.keyLabelHeight)
             }
-            .buttonStyle(KeyButtonStyle())
+            .buttonStyle(KeyButtonStyle(gap: spacing))
             .accessibilityLabel("Space")
             .accessibilityAddTraits(.isKeyboardKey)
             .accessibilityShowsLargeContentViewer { Text("space") }
@@ -634,9 +685,9 @@ struct AACKeyboardView: View {
                 // Holding delete keeps deleting, like the system keyboard.
                 key("delete.left", label: "Delete word", spokenNames: ["Delete word", "Delete"], feedback: .delete, action: actions.deleteWord)
                     .buttonRepeatBehavior(.enabled)
-                key("return", label: "Return", action: actions.returnKey)
+                key("return", label: "Return", reachesEdge: state.showsDismissKey ? nil : .trailing, action: actions.returnKey)
                 if state.showsDismissKey {
-                    key("keyboard.chevron.compact.down", label: "Hide keyboard", spokenNames: ["Hide keyboard", "Hide"], action: actions.dismissKeyboard)
+                    key("keyboard.chevron.compact.down", label: "Hide keyboard", spokenNames: ["Hide keyboard", "Hide"], reachesEdge: .trailing, action: actions.dismissKeyboard)
                 }
             }
         }
@@ -657,7 +708,7 @@ struct AACKeyboardView: View {
                 .fixedSize()
                 .frame(minWidth: 30, maxWidth: .infinity, minHeight: Self.keyLabelHeight)
         }
-        .buttonStyle(KeyButtonStyle())
+        .buttonStyle(KeyButtonStyle(reachesEdge: state.showsGlobeKey ? nil : .leading, gap: spacing))
         .accessibilityLabel(state.isShowingSymbols ? "Show words" : "Show numbers and symbols")
         // Short names Voice Control users can say, besides the full label.
         .accessibilityInputLabels(
@@ -674,6 +725,8 @@ struct AACKeyboardView: View {
         /// Names Voice Control users can say to press the key, including shorter ones.
         spokenNames: [String] = [],
         feedback: KeyFeedback.Kind = .space,
+        /// Set on the key at either end of the row, whose touch area reaches the keyboard's edge.
+        reachesEdge: HorizontalEdge? = nil,
         action: @escaping () -> Void
     ) -> some View {
         // Delete repeats while held on purpose, so it isn't limited by Ignore Repeated Taps.
@@ -681,7 +734,7 @@ struct AACKeyboardView: View {
             Image(systemName: systemImage)
                 .frame(minWidth: 22, maxWidth: .infinity, minHeight: Self.keyLabelHeight)
         }
-        .buttonStyle(KeyButtonStyle(feedback: feedback))
+        .buttonStyle(KeyButtonStyle(feedback: feedback, reachesEdge: reachesEdge, gap: spacing))
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isKeyboardKey)
         .accessibilityInputLabels(spokenNames.isEmpty ? [label] : spokenNames)
@@ -751,8 +804,15 @@ private struct KeyButtonStyle: ButtonStyle {
     static let topHitSlop: CGFloat = 10
     /// Which tap to feel: delete has its own; every other bottom-row key feels like space.
     var feedback: KeyFeedback.Kind = .space
+    /// The end of the row this key sits at, if any: its touch area reaches the keyboard's edge.
+    var reachesEdge: HorizontalEdge? = nil
+    /// The gap between keys. Each key's touch area covers half the gap on either side.
+    var gap: CGFloat = 6
 
     func makeBody(configuration: Configuration) -> some View {
+        // The keyboard's side margin is the same as the gap between keys.
+        let leading = reachesEdge == .leading ? gap : gap / 2
+        let trailing = reachesEdge == .trailing ? gap : gap / 2
         configuration.label
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -760,7 +820,7 @@ private struct KeyButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.7 : 1)
             .keyPressFeedback(isPressed: configuration.isPressed, kind: feedback)
             .padding(.top, Self.topHitSlop)
-            .contentShape(.rect)
+            .contentShape(KeyHitArea(outset: EdgeInsets(top: 0, leading: leading, bottom: gap, trailing: trailing)))
     }
 }
 
@@ -831,21 +891,6 @@ enum KeyboardSymbols {
             "″": "Inches", "※": "Reference mark", "¶": "Paragraph", "§": "Section",
         ]
         return names[symbol] ?? symbol
-    }
-}
-
-/// Plain suggestion slot that shows a soft rounded highlight while pressed, like the system QuickType bar.
-private struct SuggestionButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            // The highlight fills the slot, showing how big the tap area is.
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : 0))
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 2)
-            )
-            .keyPressFeedback(isPressed: configuration.isPressed)
     }
 }
 

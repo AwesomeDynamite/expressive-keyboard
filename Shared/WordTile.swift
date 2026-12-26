@@ -18,6 +18,12 @@ struct WordTile: View {
     /// glass responds anywhere in the tile's frame, even the part scrolled out of view behind
     /// the bottom row, so pressing a key there lit up the tile too.
     var isInteractive = true
+    /// Shows a small star in the corner (the app marks favorites this way; the keyboard doesn't).
+    var isFavorite = false
+    /// Instead of shrinking long text to fit, the tile grows taller to show all of it, never
+    /// shorter than a word tile. The app's Phrases use this, so phrases are laid out like
+    /// words with the same widths and gaps. The keyboard keeps every tile the same height.
+    var growsToFitText = false
 
     static let cornerRadius: CGFloat = 14
     private var cornerRadius: CGFloat { Self.cornerRadius }
@@ -37,6 +43,66 @@ struct WordTile: View {
     }
 
     var body: some View {
+        content
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .modifier(TileHeight(height: settings.tileSize.height, growsToFitText: growsToFitText))
+            .foregroundStyle(.primary)
+            .overlay(alignment: .topLeading) {
+                if isFavorite {
+                    Image(systemName: "star.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.yellow)
+                        .shadow(color: .black.opacity(0.35), radius: 1)
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
+            }
+            .tileDecorations(
+                word: word,
+                settings: settings,
+                isSelected: isSelected,
+                glass: glass,
+                cornerRadius: cornerRadius
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(word.text)
+            // In the app, also say the word type so the color coding isn't conveyed by color alone.
+            // The keyboard leaves it out to keep VoiceOver typing quick.
+            .accessibilityValue(accessibilityValue)
+    }
+
+    private var accessibilityValue: String {
+        var parts: [String] = []
+        if isFavorite { parts.append(String(localized: "Favorite")) }
+        if announcesKind { parts.append(word.kind.displayName) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The picture and label.
+    @ViewBuilder
+    private var content: some View {
+        if growsToFitText {
+            VStack(spacing: 1) {
+                if settings.showSymbols, word.hasPicture {
+                    // The same size every time, so long phrases don't change the picture.
+                    let size = settings.tileSize.height * 0.6
+                    PictogramView(word: word, size: size)
+                        .frame(height: size)
+                }
+                if showsLabel {
+                    Text(word.text)
+                        .font(settings.tileSize.labelFont.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else {
+            fixedContent
+        }
+    }
+
+    private var fixedContent: some View {
         VStack(spacing: 1) {
             if settings.showSymbols, word.hasPicture {
                 // The picture takes all the room the label leaves, so it's as big as the tile
@@ -56,41 +122,61 @@ struct WordTile: View {
                     .layoutPriority(1)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
-        // A fixed height keeps every row the same, so as many tiles fit as before.
-        .frame(maxWidth: .infinity)
-        .frame(height: settings.tileSize.height)
-        .foregroundStyle(.primary)
-        // The checkmark sits inside the glass so the glass doesn't wash it out.
-        .overlay(alignment: .topTrailing) {
-            if let isSelected {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.white : Color.secondary, Color.accentColor)
-                    .background(Circle().fill(isSelected ? Color.white : Color.clear).padding(3))
-                    .padding(6)
-                    .accessibilityHidden(true)
-            }
+    }
+}
+
+/// A word tile's height: fixed, so every row is the same and as many tiles fit as before,
+/// or (when growing to fit its text) at least that tall and as tall as its row.
+private struct TileHeight: ViewModifier {
+    let height: CGFloat
+    let growsToFitText: Bool
+
+    func body(content: Content) -> some View {
+        if growsToFitText {
+            content
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: .infinity)
+        } else {
+            content
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
         }
-        .overlay {
-            if isSelected == true {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(Color.accentColor, lineWidth: 3)
+    }
+}
+
+private extension View {
+    /// The checkmark, selection border, glass, and color-coding border.
+    func tileDecorations(
+        word: AACWord,
+        settings: KeyboardSettings,
+        isSelected: Bool?,
+        glass: AdaptiveGlass,
+        cornerRadius: CGFloat
+    ) -> some View {
+        self
+            // The checkmark sits inside the glass so the glass doesn't wash it out.
+            .overlay(alignment: .topTrailing) {
+                if let isSelected {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.white : Color.secondary, Color.accentColor)
+                        .background(Circle().fill(isSelected ? Color.white : Color.clear).padding(3))
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
             }
-        }
-        .adaptiveGlass(glass, in: .rect(cornerRadius: cornerRadius))
-        .overlay {
-            if settings.colorCoding, isSelected != true {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(word.kind.color.opacity(0.8), lineWidth: 2)
+            .overlay {
+                if isSelected == true {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                }
             }
-        }
-        .contentShape(.rect(cornerRadius: cornerRadius))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(word.text)
-        // In the app, also say the word type so the color coding isn't conveyed by color alone.
-        // The keyboard leaves it out to keep VoiceOver typing quick.
-        .accessibilityValue(announcesKind ? word.kind.displayName : "")
+            .adaptiveGlass(glass, in: .rect(cornerRadius: cornerRadius))
+            .overlay {
+                if settings.colorCoding, isSelected != true {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .strokeBorder(word.kind.color.opacity(0.8), lineWidth: 2)
+                }
+            }
+            .contentShape(.rect(cornerRadius: cornerRadius))
     }
 }

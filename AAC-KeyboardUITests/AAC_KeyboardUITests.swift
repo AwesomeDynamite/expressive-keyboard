@@ -48,6 +48,10 @@ final class MainScreensUITests: XCTestCase {
         continueButton.tap()
         XCTAssertTrue(app.staticTexts["Try It Out"].waitForExistence(timeout: 3))
         continueButton.tap()
+        // Devices that support Apple Intelligence get an On-Device AI step next.
+        if app.staticTexts["On-Device AI"].waitForExistence(timeout: 2) {
+            continueButton.tap()
+        }
         XCTAssertTrue(app.staticTexts["A Few Tips"].waitForExistence(timeout: 3))
         XCTAssertEqual(continueButton.label, "Get Started")
         continueButton.tap()
@@ -146,7 +150,18 @@ final class MainScreensUITests: XCTestCase {
         // The button is at the bottom of the editor, which only loads rows as they scroll in.
         XCTAssertTrue(app.textFields["wordTextField"].waitForExistence(timeout: 5))
         let delete = app.buttons["deleteWordButton"]
-        delete.scrollIntoView(swipingOn: app.collectionViews.containing(.textField, identifier: "wordTextField").firstMatch)
+        // Drag inside the editor, just under its title bar, which stays put while the form
+        // scrolls. (Swiping the text field only moves its cursor, rows scroll out of view,
+        // and on iPad the sheet sits over the sidebar's list.)
+        let titleBar = app.navigationBars["Edit Word"]
+        XCTAssertTrue(titleBar.waitForExistence(timeout: 5))
+        var drags = 0
+        while !(delete.exists && delete.isHittable) && drags < 10 {
+            let start = titleBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 4))
+            let end = titleBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.2))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            drags += 1
+        }
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
         // Deleting asks first.
@@ -170,9 +185,9 @@ final class MainScreensUITests: XCTestCase {
         app.launchArguments = ["-skipOnboarding"]
         app.launch()
 
-        openScreen("Settings")
+        openResetPage()
         let reset = app.buttons["reset-wordBank"]
-        reset.scrollIntoView(swipingOn: settingsForm)
+        reset.scrollIntoView(swipingOn: visibleList)
         reset.tap()
         let confirm = app.buttons["confirmReset"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
@@ -189,23 +204,27 @@ final class MainScreensUITests: XCTestCase {
         app.launch()
 
         openScreen("Customize")
-        let extraLarge = app.buttons["Extra large"]
-        XCTAssertTrue(extraLarge.waitForExistence(timeout: 5))
-        extraLarge.tap()
-        XCTAssertTrue(extraLarge.isSelected)
+        // The default size depends on the device (Large on iPhone, Extra large on iPad and
+        // iPhone Duo), so note whichever is selected, then pick another.
+        let sizes = ["Small", "Medium", "Large", "Extra large", "Extra extra large"]
+        XCTAssertTrue(app.buttons["Small"].waitForExistence(timeout: 5))
+        let defaultSize = try XCTUnwrap(sizes.first { app.buttons[$0].isSelected }, "A size should be selected")
+        let small = app.buttons["Small"]
+        small.tap()
+        XCTAssertTrue(small.isSelected)
 
-        openScreen("Settings")
+        openResetPage()
         let reset = app.buttons["reset-settings"]
-        reset.scrollIntoView(swipingOn: settingsForm)
+        reset.scrollIntoView(swipingOn: visibleList)
         reset.tap()
         let confirm = app.buttons["confirmReset"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
 
         openScreen("Customize")
-        XCTAssertTrue(app.buttons["Large"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Large"].isSelected, "Large is the default button size")
-        XCTAssertFalse(app.buttons["Extra large"].isSelected)
+        XCTAssertTrue(app.buttons[defaultSize].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons[defaultSize].isSelected, "\(defaultSize) is the default button size here")
+        XCTAssertFalse(small.isSelected)
     }
 
     // MARK: - Customize
@@ -233,9 +252,22 @@ final class MainScreensUITests: XCTestCase {
     /// would miss the form when the sidebar shows beside it (iPad, unfolded iPhone Duo).
     private var settingsForm: XCUIElement {
         XCTAssertTrue(app.buttons["Keyboard Setup Guide"].waitForExistence(timeout: 5))
-        // The form is the rightmost list (the sidebar's list is on the left).
+        return visibleList
+    }
+
+    /// The list on screen; the rightmost one if a sidebar shows beside it.
+    private var visibleList: XCUIElement {
         let lists = app.collectionViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
         return lists.max { $0.frame.maxX < $1.frame.maxX } ?? app.collectionViews.firstMatch
+    }
+
+    /// Settings › Reset.
+    private func openResetPage() {
+        openScreen("Settings")
+        let link = app.buttons["resetLink"]
+        link.scrollIntoView(swipingOn: settingsForm)
+        link.tap()
+        XCTAssertTrue(app.navigationBars["Reset"].waitForExistence(timeout: 5))
     }
 
     private func searchResult(_ text: String) -> XCUIElement {
@@ -256,12 +288,26 @@ final class MainScreensUITests: XCTestCase {
     /// Types into the Word Bank search, replacing whatever was there.
     private func search(_ text: String) {
         XCTAssertTrue(revealSearchField())
-        searchField.tap()
+        focusSearchField()
         // Clear with the field's own button; deleting character by character can leave
-        // stray letters if the cursor isn't at the end.
+        // stray letters if the cursor isn't at the end. On iPad clearing also ends the
+        // search, so focus the field again afterward.
         let clear = searchField.buttons["Clear text"]
-        if clear.exists { clear.tap() }
+        if clear.exists {
+            clear.tap()
+            focusSearchField()
+        }
         searchField.typeText(text)
+    }
+
+    /// Taps the search field until it has keyboard focus.
+    private func focusSearchField() {
+        for _ in 0..<4 {
+            if searchField.hasFocus { return }
+            searchField.tap()
+            if searchField.waitForFocus(timeout: 1) { return }
+        }
+        XCTFail("The search field never got keyboard focus")
     }
 
     /// Adds a word through the search's "Add as a New Word" button and saves it.
@@ -301,6 +347,18 @@ private extension XCUIElement {
     /// Waits until the element can be tapped.
     func waitForHittable(timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "hittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    /// Whether the element has keyboard focus.
+    var hasFocus: Bool {
+        (value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+    }
+
+    /// Waits until the element has keyboard focus.
+    func waitForFocus(timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "hasKeyboardFocus == true")
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }

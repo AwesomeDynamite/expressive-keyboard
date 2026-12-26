@@ -39,6 +39,19 @@ final class WordBankStore {
         }
     }
 
+    /// The message showing in the middle of the screen (like "Added to Favorites"), if any.
+    var toast: AppToast?
+
+    /// Words and phrases deleted in the last 30 days, newest first, so they can be recovered.
+    private(set) var recentlyDeleted: [DeletedWord] {
+        didSet { RecentItemsStorage.saveDeleted(recentlyDeleted) }
+    }
+
+    /// When words and phrases were added (downloaded or made), newest first, for Recently Added.
+    private var recentlyAddedDates: [AddedWord] {
+        didSet { RecentItemsStorage.saveAdded(recentlyAddedDates) }
+    }
+
     /// Downloads from "Download More Words". Kept here so downloads continue between screens.
     let packDownloader = PictogramPackDownloader()
 
@@ -60,6 +73,8 @@ final class WordBankStore {
         deviceKind = kind
         needsFoldableCheck = !SharedStorage.hasSavedSettings && !isPad
         settings = SharedStorage.loadSettings(defaultsFor: kind)
+        recentlyDeleted = RecentItemsStorage.loadDeleted().filter { !$0.hasExpired }
+        recentlyAddedDates = RecentItemsStorage.loadAdded().filter { !$0.hasExpired }
         // Persist on first launch so word IDs stay stable between app and keyboard.
         SharedStorage.saveWordBank(bank)    }
 
@@ -114,6 +129,7 @@ final class WordBankStore {
             return AACWord(text: entry.text, symbol: "", kind: entry.kind, pictogramID: entry.pictogramID)
         }
         guard !words.isEmpty else { return }
+        noteAdded(words.map(\.id))
         if let index = bank.categories.firstIndex(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
             bank.categories[index].words += words
         } else {
@@ -146,6 +162,8 @@ final class WordBankStore {
         resetWordBank()
         resetSettings()
         resetPredictions()
+        recentlyDeleted = []
+        recentlyAddedDates = []
     }
 
     // MARK: - Categories
@@ -171,8 +189,12 @@ final class WordBankStore {
         bank.categories[index].symbol = symbol
     }
 
+    /// Deletes a category. Its words go to Recently Deleted, from where each one can be
+    /// recovered (bringing the category back if it's still gone).
     func deleteCategory(_ id: AACCategory.ID) {
+        guard let category = category(id) else { return }
         bank.categories.removeAll { $0.id == id }
+        noteDeleted(category.words, from: category)
     }
 
     func moveCategories(from source: IndexSet, to destination: Int) {
@@ -184,6 +206,7 @@ final class WordBankStore {
     func addWord(_ word: AACWord, to categoryID: AACCategory.ID) {
         guard let index = index(of: categoryID) else { return }
         bank.categories[index].words.append(word)
+        noteAdded([word.id])
     }
 
     /// Saves changes to a word, moving it to another category if needed.
@@ -194,9 +217,10 @@ final class WordBankStore {
             if let wordIndex = bank.categories[oldIndex].words.firstIndex(where: { $0.id == word.id }) {
                 bank.categories[oldIndex].words[wordIndex] = word
             }
-        } else {
-            deleteWord(word.id, from: oldCategoryID)
-            addWord(word, to: newCategoryID)
+        } else if let newIndex = index(of: newCategoryID) {
+            // A move, not a delete: it doesn't go to Recently Deleted.
+            bank.categories[oldIndex].words.removeAll { $0.id == word.id }
+            bank.categories[newIndex].words.append(word)
         }
     }
 
@@ -212,12 +236,13 @@ final class WordBankStore {
 
     func deleteWords(_ wordIDs: Set<AACWord.ID>, from categoryID: AACCategory.ID) {
         guard let index = index(of: categoryID) else { return }
+        let category = bank.categories[index]
         bank.categories[index].words.removeAll { wordIDs.contains($0.id) }
+        noteDeleted(category.words.filter { wordIDs.contains($0.id) }, from: category)
     }
 
     func deleteWord(_ wordID: AACWord.ID, from categoryID: AACCategory.ID) {
-        guard let index = index(of: categoryID) else { return }
-        bank.categories[index].words.removeAll { $0.id == wordID }
+        deleteWords([wordID], from: categoryID)
     }
 
     /// The category that currently holds a word.
@@ -258,7 +283,9 @@ final class WordBankStore {
 
     func deleteWords(in categoryID: AACCategory.ID, at offsets: IndexSet) {
         guard let index = index(of: categoryID) else { return }
+        let category = bank.categories[index]
         bank.categories[index].words.remove(atOffsets: offsets)
+        noteDeleted(offsets.map { category.words[$0] }, from: category)
     }
 
     // MARK: - Favorites
@@ -267,16 +294,22 @@ final class WordBankStore {
         bank.isFavorite(id)
     }
 
+    /// Stars or unstars a word or phrase, saying so in the middle of the screen with a
+    /// haptic. Nothing shows if it was already that way (e.g. saving an unchanged editor).
     func setFavorite(_ id: AACWord.ID, _ isFavorite: Bool) {
+        guard bank.isFavorite(id) != isFavorite else { return }
         bank.setFavorite(id, isFavorite)
+        show(isFavorite ? .addedToFavorites : .removedFromFavorites)
     }
 
     func toggleFavorite(_ id: AACWord.ID) {
-        bank.setFavorite(id, !bank.isFavorite(id))
+        setFavorite(id, !bank.isFavorite(id))
     }
 
     func removeFavorites(_ ids: Set<AACWord.ID>) {
+        guard bank.favoriteIDs.contains(where: ids.contains) else { return }
         bank.favoriteIDs.removeAll { ids.contains($0) }
+        show(.removedFromFavorites)
     }
 
     /// Reorders Favorites. Offsets refer to `bank.favorites` (which skips deleted words),
@@ -291,6 +324,7 @@ final class WordBankStore {
         var ids = bank.favorites.map(\.id)
         ids.remove(atOffsets: offsets)
         bank.favoriteIDs = ids
+        show(.removedFromFavorites)
     }
 
     // MARK: - Phrases
@@ -301,6 +335,7 @@ final class WordBankStore {
 
     func addPhrase(_ phrase: AACWord) {
         bank.phrases.append(phrase)
+        noteAdded([phrase.id])
     }
 
     func updatePhrase(_ phrase: AACWord) {
@@ -309,15 +344,19 @@ final class WordBankStore {
     }
 
     func deletePhrase(_ id: AACWord.ID) {
-        bank.phrases.removeAll { $0.id == id }
+        deletePhrases([id])
     }
 
     func deletePhrases(_ ids: Set<AACWord.ID>) {
+        let deleted = bank.phrases.filter { ids.contains($0.id) }
         bank.phrases.removeAll { ids.contains($0.id) }
+        noteDeleted(deleted, from: nil)
     }
 
     func deletePhrases(at offsets: IndexSet) {
+        let deleted = offsets.map { bank.phrases[$0] }
         bank.phrases.remove(atOffsets: offsets)
+        noteDeleted(deleted, from: nil)
     }
 
     func movePhrases(from source: IndexSet, to destination: Int) {
@@ -328,5 +367,213 @@ final class WordBankStore {
     func containsPhrase(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return bank.phrases.contains { $0.text.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
+    // MARK: - Messages
+
+    /// Shows a message in the middle of the screen for a few seconds (see `ToastOverlay`).
+    func show(_ toast: AppToast) {
+        self.toast = toast
+    }
+
+    // MARK: - Recently Added
+
+    /// How long words stay in Recently Added and Recently Deleted.
+    static let recentDays = 30
+
+    /// Words and phrases added in the last 30 days that are still in the word bank, newest first.
+    var recentlyAdded: [AACWord] {
+        let all = bank.categories.flatMap(\.words) + bank.phrases
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return recentlyAddedDates
+            .filter { !$0.hasExpired }
+            .compactMap { byID[$0.wordID] }
+    }
+
+    private func noteAdded(_ ids: [AACWord.ID]) {
+        guard !ids.isEmpty else { return }
+        let now = Date.now
+        let added = ids.reversed().map { AddedWord(wordID: $0, addedAt: now) }
+        let newIDs = Set(ids)
+        recentlyAddedDates = Array(
+            (added + recentlyAddedDates.filter { !newIDs.contains($0.wordID) && !$0.hasExpired })
+                .prefix(500)
+        )
+    }
+
+    /// Takes words out of Recently Added (they stay in the word bank).
+    func clearRecentlyAdded() {
+        recentlyAddedDates = []
+    }
+
+    // MARK: - Recently Deleted
+
+    /// Keeps deleted words for 30 days. `category` is `nil` for phrases.
+    private func noteDeleted(_ words: [AACWord], from category: AACCategory?) {
+        guard !words.isEmpty else { return }
+        let now = Date.now
+        let deleted = words.map { word in
+            DeletedWord(
+                word: word,
+                categoryID: category?.id,
+                categoryName: category?.name,
+                categorySymbol: category?.symbol,
+                deletedAt: now
+            )
+        }
+        let ids = Set(words.map(\.id))
+        recentlyDeleted = Array(
+            (deleted + recentlyDeleted.filter { !ids.contains($0.id) && !$0.hasExpired })
+                .prefix(500)
+        )
+        show(.movedToRecentlyDeleted(count: words.count))
+    }
+
+    /// Puts deleted words and phrases back where they were. A word whose category is gone
+    /// goes back into a category with the same name, or a new one like the old one.
+    func recoverDeleted(_ ids: Set<DeletedWord.ID>) {
+        // Oldest deletions first, and each batch (like a whole category) in its original
+        // order, so words go back in the order they were in. The list is newest first, with
+        // each batch kept in order, so reverse the batches but not the words inside them.
+        let chosen = recentlyDeleted.filter { ids.contains($0.id) }
+        let batches = Dictionary(grouping: chosen, by: \.deletedAt)
+        let recovering = batches.keys.sorted().flatMap { batches[$0] ?? [] }
+        guard !recovering.isEmpty else { return }
+        for item in recovering {
+            if item.categoryID == nil {
+                if !bank.phrases.contains(where: { $0.id == item.word.id }) {
+                    bank.phrases.append(item.word)
+                }
+            } else {
+                let index = bank.categories.firstIndex { $0.id == item.categoryID }
+                    ?? bank.categories.firstIndex {
+                        $0.name.localizedCaseInsensitiveCompare(item.categoryName ?? "") == .orderedSame
+                    }
+                    ?? {
+                        bank.categories.append(AACCategory(
+                            id: item.categoryID ?? UUID(),
+                            name: item.categoryName ?? "My Words",
+                            symbol: item.categorySymbol ?? "✏️"
+                        ))
+                        return bank.categories.count - 1
+                    }()
+                if !bank.categories[index].words.contains(where: { $0.id == item.word.id }) {
+                    bank.categories[index].words.append(item.word)
+                }
+            }
+        }
+        recentlyDeleted.removeAll { ids.contains($0.id) }
+        show(.recovered(count: recovering.count))
+    }
+
+    /// Deletes words from Recently Deleted for good.
+    func deletePermanently(_ ids: Set<DeletedWord.ID>) {
+        recentlyDeleted.removeAll { ids.contains($0.id) }
+        bank.favoriteIDs.removeAll { ids.contains($0) }
+    }
+}
+
+// MARK: - Recent items
+
+/// A deleted word or phrase, kept for 30 days so it can be recovered.
+struct DeletedWord: Codable, Identifiable, Hashable {
+    var word: AACWord
+    /// The category it was in, or `nil` for a phrase.
+    var categoryID: AACCategory.ID?
+    var categoryName: String?
+    var categorySymbol: String?
+    var deletedAt: Date
+
+    var id: AACWord.ID { word.id }
+
+    var hasExpired: Bool {
+        deletedAt.addingTimeInterval(Double(WordBankStore.recentDays) * 86_400) < .now
+    }
+
+    /// Where recovering puts it back, for the screen and VoiceOver.
+    var placeName: String {
+        categoryID == nil ? String(localized: "Phrases") : (categoryName ?? String(localized: "My Words"))
+    }
+}
+
+/// When a word or phrase was added, for Recently Added.
+struct AddedWord: Codable, Hashable {
+    var wordID: AACWord.ID
+    var addedAt: Date
+
+    var hasExpired: Bool {
+        addedAt.addingTimeInterval(Double(WordBankStore.recentDays) * 86_400) < .now
+    }
+}
+
+/// Saves Recently Deleted and Recently Added in the app only, apart from the word bank, so
+/// deleted words never end up in a backup or a word bank shared with someone else, and the
+/// keyboard never loads them.
+private enum RecentItemsStorage {
+    private static let deletedKey = "recentlyDeleted"
+    private static let addedKey = "recentlyAdded"
+
+    static func loadDeleted() -> [DeletedWord] {
+        load(deletedKey) ?? []
+    }
+
+    static func loadAdded() -> [AddedWord] {
+        load(addedKey) ?? []
+    }
+
+    static func saveDeleted(_ items: [DeletedWord]) {
+        save(items, key: deletedKey)
+    }
+
+    static func saveAdded(_ items: [AddedWord]) {
+        save(items, key: addedKey)
+    }
+
+    private static func load<T: Decodable>(_ key: String) -> T? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private static func save<T: Encodable>(_ value: T, key: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+}
+
+// MARK: - Toast
+
+/// A short message shown in the middle of the screen for a few seconds, with a haptic.
+struct AppToast: Identifiable, Equatable {
+    let id = UUID()
+    var message: String
+    var systemImage: String
+    /// Whether it confirms something added (a success haptic) or taken away (a lighter tap).
+    var isPositive: Bool
+
+    static let addedToFavorites = AppToast(
+        message: String(localized: "Added to Favorites"), systemImage: "star.fill", isPositive: true
+    )
+    static let removedFromFavorites = AppToast(
+        message: String(localized: "Removed from Favorites"), systemImage: "star.slash", isPositive: false
+    )
+
+    static func movedToRecentlyDeleted(count: Int) -> AppToast {
+        AppToast(
+            message: count == 1
+                ? String(localized: "Moved to Recently Deleted")
+                : String(localized: "\(count) Moved to Recently Deleted"),
+            systemImage: "trash",
+            isPositive: false
+        )
+    }
+
+    static func recovered(count: Int) -> AppToast {
+        AppToast(
+            message: count == 1
+                ? String(localized: "Recovered")
+                : String(localized: "\(count) Recovered"),
+            systemImage: "arrow.uturn.backward.circle.fill",
+            isPositive: true
+        )
     }
 }
