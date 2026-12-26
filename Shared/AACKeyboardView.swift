@@ -923,6 +923,8 @@ private struct SuggestionBar: View {
         } else if index < suggestions.count {
             let word = suggestions[index]
             let shade = (pressedSlot == index ? 1.0 : 0.0)
+            // Read here: the animation closure below can't read the environment itself.
+            let swell = reduceMotion ? 0.0 : 0.06
             // The emoji and word are centered together as one unit in the slot, sitting
             // on the same text line with the same small gap in every slot.
             HStack(spacing: 6) {
@@ -945,7 +947,7 @@ private struct SuggestionBar: View {
                     .padding(.vertical, 4)
             }
             .keyframeAnimator(initialValue: 0.0, trigger: flashes[index, default: 0]) { content, pulse in
-                content.scaleEffect(1 + (reduceMotion ? 0 : 0.06) * pulse)
+                content.scaleEffect(1 + swell * pulse)
             } keyframes: { _ in
                 CubicKeyframe(1, duration: 0.06)
                 SpringKeyframe(0, duration: 0.26, spring: .smooth(duration: 0.26))

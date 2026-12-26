@@ -48,7 +48,7 @@ struct WordBankView: View {
     /// Navigation is driven by this instead of the list's selection, because a List
     /// drops its selection when entering edit mode and won't open rows while editing.
     @State private var preferredColumn: NavigationSplitViewColumn = .sidebar
-    /// Whether the category list is showing beside the words (on wide screens, until hidden).
+    /// Whether the category list is showing beside the words (always, on wide screens).
     /// Starts as `.all` rather than `.automatic`: with `.automatic` the system may hide the list
     /// (e.g. iPad portrait) without this value changing, which would leave no Edit button showing.
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -111,18 +111,25 @@ struct WordBankView: View {
                             }
                         }
 
-                        recentRow(
-                            "Recently Added",
-                            systemImage: "clock",
-                            count: store.recentlyAdded.count,
-                            id: Self.recentlyAddedID
-                        )
-                        recentRow(
-                            "Recently Deleted",
-                            systemImage: "trash",
-                            count: store.recentlyDeleted.count,
-                            id: Self.recentlyDeletedID
-                        )
+                        // Only shown when they have something in them.
+                        if !store.recentlyAdded.isEmpty {
+                            recentRow(
+                                "Recently Added",
+                                systemImage: "clock",
+                                count: store.recentlyAdded.count,
+                                id: Self.recentlyAddedID
+                            )
+                        }
+                        if !store.recentlyDeleted.isEmpty {
+                            recentRow(
+                                "Recently Deleted",
+                                systemImage: "trash",
+                                count: store.recentlyDeleted.count,
+                                id: Self.recentlyDeletedID
+                            )
+                        }
+                    } header: {
+                        Text("Main")
                     }
 
                     Section("Categories") {
@@ -185,6 +192,9 @@ struct WordBankView: View {
             .toolbar(isEditing ? .hidden : .automatic, for: .tabBar)
             .searchable(text: $searchText, placement: .sidebar, prompt: "Find or add a word")
             .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 340)
+            // On the unfolded iPhone Duo the list always stays beside the words, like the
+            // iPad's sidebar, so there's no button to hide it.
+            .toolbar(removing: .sidebarToggle)
             .toolbar {
                 // On iPhone, leave these off once a category is open, or they linger as
                 // invisible duplicate buttons (VoiceOver still finds them) over the
@@ -228,6 +238,10 @@ struct WordBankView: View {
         }
         // Keep the sidebar beside the detail instead of floating over it when there's room.
         .navigationSplitViewStyle(.balanced)
+        // And keep it showing, even if something tries to hide it.
+        .onChange(of: columnVisibility) { _, visibility in
+            if horizontalSizeClass == .regular, visibility != .all { columnVisibility = .all }
+        }
         .sheet(item: $categoryEditor) { target in
             CategoryEditorView(target: target) { newID in
                 open(newID)
@@ -257,7 +271,7 @@ struct WordBankView: View {
 
     /// The words screen gets its own Edit/Done button unless the category list is showing
     /// beside it (unfolded iPhone Duo, iPad), whose Edit/Done already covers both.
-    /// If the person hides the list, the button comes back.
+    /// (The list can't be hidden there, but if the system ever hides it, the button comes back.)
     private var detailShowsEditButton: Bool {
         horizontalSizeClass == .compact || columnVisibility == .detailOnly
     }
@@ -368,7 +382,7 @@ struct WordBankView: View {
     }
 }
 
-private struct SearchResultRow: View {
+struct SearchResultRow: View {
     let word: AACWord
     let category: AACCategory
     let onEdit: () -> Void
@@ -395,7 +409,7 @@ private struct SearchResultRow: View {
 }
 
 /// A sidebar row that opens its category with a plain tap, even in edit mode.
-private struct SidebarRow<Content: View>: View {
+struct SidebarRow<Content: View>: View {
     let isSelected: Bool
     let showsChevron: Bool
     let action: () -> Void
@@ -416,12 +430,19 @@ private struct SidebarRow<Content: View>: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(isSelected ? Color(.systemFill) : nil)
+        // A rounded highlight for the open item, rather than a square block.
+        .listRowBackground(
+            isSelected
+                ? RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(.systemFill))
+                    .padding(.vertical, 1)
+                : nil
+        )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-private struct CategoryRow: View {
+struct CategoryRow: View {
     let category: AACCategory
 
     var body: some View {
@@ -440,7 +461,7 @@ private struct CategoryRow: View {
 
 /// A category's emoji, sized for a sidebar row. Categories use emoji rather than
 /// pictograms so they're easy to tell apart from the words inside them.
-private struct CategoryIcon: View {
+struct CategoryIcon: View {
     let symbol: String
     /// A square that grows with the person's text size, so every emoji gets the same room.
     @ScaledMetric(relativeTo: .title2) private var size: CGFloat = 32
@@ -457,14 +478,20 @@ private struct CategoryIcon: View {
 }
 
 /// An SF Symbol in the same square as a category's emoji, so the rows line up.
-private struct SymbolIcon: View {
+struct SymbolIcon: View {
     let systemName: String
     @ScaledMetric(relativeTo: .title2) private var size: CGFloat = 32
+    /// About the size the emoji appear at. A fixed point size (scaled with the text size),
+    /// because the iPad and iPhone Duo sidebar draws symbols in a Label's icon much larger.
+    @ScaledMetric(relativeTo: .title3) private var symbolSize: CGFloat = 19
+    /// Raised on a selected (blue) sidebar row, where a blue symbol would disappear.
+    @Environment(\.backgroundProminence) private var backgroundProminence
 
     var body: some View {
         Image(systemName: systemName)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.tint)
+            .font(.system(size: symbolSize, weight: .medium))
+            .imageScale(.medium)
+            .foregroundStyle(backgroundProminence == .increased ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -482,11 +509,28 @@ private struct WordGrid<MenuContent: View>: View {
     var selectedIDs: Set<AACWord.ID>? = nil
     /// What tapping a tile does, for VoiceOver.
     var tapHint: LocalizedStringKey = "Edit"
+    /// Set to let the tiles be dragged into a new order while editing (they jiggle, like
+    /// apps on the Home Screen). Takes the same offsets as `Array.move(fromOffsets:toOffset:)`.
+    var onMove: ((IndexSet, Int) -> Void)? = nil
     let onTap: (AACWord) -> Void
     @ViewBuilder let menu: (AACWord) -> MenuContent
 
     @Environment(WordBankStore.self) private var store
+    /// The tile being dragged to a new place.
+    @State private var draggingID: AACWord.ID?
+    /// The order shown while a tile is dragged. Tiles move around in this copy as the drag
+    /// passes over them, and the word bank is saved once, when the tile is let go. (Saving on
+    /// every step wrote the whole word bank to disk each time and froze the app.)
+    @State private var dragOrder: [AACWord]?
+    /// Where the finger is and where each tile is, updated many times a second. Kept out of
+    /// SwiftUI's state so they don't redraw the whole grid; only the lifted copy reads them.
+    @State private var drag = TileDrag()
     private let spacing: CGFloat = 10
+
+    /// The tiles in the order shown: the drag's order while dragging.
+    private var shownWords: [AACWord] { dragOrder ?? words }
+
+    private var isRearranging: Bool { selectedIDs != nil && onMove != nil }
 
     var body: some View {
         GeometryReader { proxy in
@@ -501,30 +545,16 @@ private struct WordGrid<MenuContent: View>: View {
             let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
 
             ScrollView {
-                AdaptiveGlassContainer(spacing: spacing) {
-                    if growsToFitText {
-                        // A Grid (not lazy) so every tile in a row takes the row's height,
-                        // set by its longest phrase.
-                        Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
-                            ForEach(rows(of: count), id: \.first?.id) { row in
-                                GridRow {
-                                    ForEach(row) { word in
-                                        tile(word)
-                                    }
-                                    // Keep the last row's tiles the same width as the others.
-                                    ForEach(row.count..<count, id: \.self) { _ in
-                                        Color.clear
-                                            .gridCellUnsizedAxes(.vertical)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                            }
-                        }
+                Group {
+                    if isRearranging {
+                        // Each tile gets its own glass while rearranging. In a shared
+                        // container the grid draws the glass, so a jiggling or dragged tile
+                        // would leave its glass behind and move only its border and label.
+                        grid(count: count, columns: columns)
+                            .onChange(of: count, initial: true) { drag.columns = count }
                     } else {
-                        LazyVGrid(columns: columns, spacing: spacing) {
-                            ForEach(words) { word in
-                                tile(word)
-                            }
+                        AdaptiveGlassContainer(spacing: spacing) {
+                            grid(count: count, columns: columns)
                         }
                     }
                 }
@@ -534,18 +564,178 @@ private struct WordGrid<MenuContent: View>: View {
                     .padding([.horizontal, .bottom])
             }
             .contentMargins(.bottom, selectedIDs == nil ? 0 : 60, for: .scrollContent)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+                drag.scrollGeometry = geometry
+            }
+            // While a tile is held the page doesn't follow the finger; it scrolls by itself
+            // near the top and bottom edges instead (see autoScroll).
+            .scrollDisabled(draggingID != nil)
+            // One touch-and-hold for the whole grid rather than one per tile: a tile's own
+            // gesture was cancelled when the tile moved or scrolled away mid-drag, which
+            // dropped it while the finger was still down.
+            .gesture(HoldToDrag(
+                isEnabled: isRearranging,
+                drag: drag,
+                onBegan: { location in
+                    guard let word = shownWords.first(where: { drag.frames[$0.id]?.contains(location) == true })
+                    else { return }
+                    startDrag(word, at: location, columns: drag.columns)
+                    moveDrag(to: location)
+                },
+                onChanged: moveDrag(to:),
+                onEnded: finishDrag
+            ))
+            .coordinateSpace(.named(TileDrag.space))
+            // The lifted tile, following the finger above everything else.
+            .overlay(alignment: .topLeading) {
+                if let id = draggingID, let word = shownWords.first(where: { $0.id == id }) {
+                    LiftedTile(word: word, growsToFitText: growsToFitText, drag: drag)
+                }
+            }
+            .sensoryFeedback(.impact(weight: .medium), trigger: draggingID) { _, new in new != nil }
+            .task(id: draggingID) {
+                guard draggingID != nil else { return }
+                await autoScroll()
+            }
+            .onChange(of: isRearranging) { finishDrag() }
+        }
+    }
+
+    // MARK: Dragging
+
+    private func startDrag(_ word: AACWord, at location: CGPoint, columns: Int) {
+        guard draggingID == nil, let frame = drag.frames[word.id] else { return }
+        drag.finger = location
+        drag.grabOffset = CGSize(width: location.x - frame.minX, height: location.y - frame.minY)
+        drag.liftedSize = frame.size
+        drag.captureSlots(for: words, columns: columns, spacing: spacing)
+        withAnimation(.snappy) {
+            dragOrder = words
+            draggingID = word.id
+        }
+    }
+
+    private func moveDrag(to location: CGPoint) {
+        guard draggingID != nil else { return }
+        drag.finger = location
+        reorderUnderFinger()
+    }
+
+    /// Moves the held tile into the slot under the finger, so the others make room. Slots are
+    /// the grid's fixed places, not the tiles in them: going by the tiles (which move as the
+    /// order changes) swapped the held tile back and forth with its neighbor.
+    private func reorderUnderFinger() {
+        guard let id = draggingID, var order = dragOrder,
+              let target = drag.slot(at: drag.finger, count: order.count),
+              let from = order.firstIndex(where: { $0.id == id }),
+              target != from else { return }
+        withAnimation(.snappy) {
+            order.move(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
+            dragOrder = order
+        }
+    }
+
+    /// Saves where the held tile ended up (one move from its old place) and ends the drag.
+    private func finishDrag() {
+        guard let id = draggingID else { return }
+        let order = dragOrder
+        drag.droppedAt = .now
+        // Same update as clearing the drag order, so the tiles don't flash back.
+        withAnimation(.snappy) {
+            if let order, let onMove,
+               let from = words.firstIndex(where: { $0.id == id }),
+               let to = order.firstIndex(where: { $0.id == id }),
+               from != to {
+                onMove(IndexSet(integer: from), to > from ? to + 1 : to)
+            }
+            draggingID = nil
+            dragOrder = nil
+        }
+    }
+
+    /// While a tile is held near the top or bottom of the page, scrolls that way, faster
+    /// the closer it gets to the edge.
+    private func autoScroll() async {
+        let edge: CGFloat = 90
+        // The highest and lowest the finger has been since the tile was picked up. The page
+        // only scrolls down once the finger has come down a little from its highest point,
+        // and up once it has gone up from its lowest, so picking up a tile near an edge, or
+        // carrying it up past the bottom edge, doesn't scroll the wrong way.
+        var highest = drag.fingerInScrollView
+        var lowest = drag.fingerInScrollView
+        while draggingID != nil, !Task.isCancelled {
+            highest = min(highest, drag.fingerInScrollView)
+            lowest = max(lowest, drag.fingerInScrollView)
+            if let scrollView = drag.scrollView {
+                // Measured in the scroll view's own frame, inside the bars it runs under.
+                let insets = scrollView.adjustedContentInset
+                let top = insets.top
+                let bottom = scrollView.bounds.height - insets.bottom
+                let y = drag.fingerInScrollView
+                var step: CGFloat = 0
+                if y < top + edge, y < lowest - 24 {
+                    step = -14 * min(1, (top + edge - y) / edge)
+                } else if y > bottom - edge, y > highest + 24 {
+                    step = 14 * min(1, (y - (bottom - edge)) / edge)
+                }
+                let minOffset = -insets.top
+                let maxOffset = max(scrollView.contentSize.height + insets.bottom - scrollView.bounds.height, minOffset)
+                let current = scrollView.contentOffset.y
+                let target = min(max(current + step, minOffset), maxOffset)
+                if step != 0, target != current {
+                    // Set directly: SwiftUI's scroll position is ignored while scrolling is
+                    // turned off for the drag, but UIKit's offset still moves the page.
+                    scrollView.contentOffset.y = target
+                    // Tiles slide under the finger as the page moves.
+                    reorderUnderFinger()
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    @ViewBuilder
+    private func grid(count: Int, columns: [GridItem]) -> some View {
+        if growsToFitText {
+            // A Grid (not lazy) so every tile in a row takes the row's height,
+            // set by its longest phrase.
+            Grid(horizontalSpacing: spacing, verticalSpacing: spacing) {
+                ForEach(rows(of: count), id: \.first?.id) { row in
+                    GridRow {
+                        ForEach(row) { word in
+                            tile(word)
+                        }
+                        // Keep the last row's tiles the same width as the others.
+                        ForEach(row.count..<count, id: \.self) { _ in
+                            Color.clear
+                                .gridCellUnsizedAxes(.vertical)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyVGrid(columns: columns, spacing: spacing) {
+                ForEach(shownWords) { word in
+                    tile(word)
+                }
+            }
         }
     }
 
     /// The words split into rows of `count`.
     private func rows(of count: Int) -> [[AACWord]] {
-        stride(from: 0, to: words.count, by: max(count, 1)).map {
+        let words = shownWords
+        return stride(from: 0, to: words.count, by: max(count, 1)).map {
             Array(words[$0..<min($0 + max(count, 1), words.count)])
         }
     }
 
     private func tile(_ word: AACWord) -> some View {
         Button {
+            // Letting go of a dragged tile isn't a tap.
+            // Lifting the finger after a drag also counts as a tap on the tile; ignore it.
+            guard draggingID == nil, !drag.justDropped else { return }
             onTap(word)
         } label: {
             WordTile(
@@ -554,7 +744,8 @@ private struct WordGrid<MenuContent: View>: View {
                 isSelected: selectedIDs.map { $0.contains(word.id) },
                 announcesKind: true,
                 isFavorite: store.isFavorite(word.id),
-                growsToFitText: growsToFitText
+                growsToFitText: growsToFitText,
+                usesGlass: !isRearranging
             )
         }
         .buttonStyle(.plain)
@@ -563,11 +754,134 @@ private struct WordGrid<MenuContent: View>: View {
         .modifier(WordTileMenu(isEnabled: selectedIDs == nil, word: word, growsToFitText: growsToFitText) {
             menu(word)
         })
+        .modifier(RearrangeableTile(
+            isActive: isRearranging,
+            word: word,
+            words: shownWords,
+            isDragging: draggingID == word.id,
+            drag: drag,
+            onMove: onMove ?? { _, _ in }
+        ))
         // When a tile is removed (recovered, deleted), the glass fades out with it instead
         // of the default morph into the tile beside it, which smeared into a blob and left
         // the colored border behind as an empty outline.
         .glassEffectTransition(.materialize)
         .transition(.scale(scale: 0.85).combined(with: .opacity))
+    }
+}
+
+/// The finger and tile positions during a drag, in the grid's visible area. They change
+/// many times a second, so only `finger` is observed (by `LiftedTile`, the one view that
+/// needs to redraw for it); the rest is ignored by observation so the grid doesn't redraw.
+@Observable
+private final class TileDrag {
+    static let space = "wordGrid"
+
+    /// Where the finger is.
+    var finger: CGPoint = .zero
+    /// Where the finger touched the tile, from its top-left corner, so the tile doesn't jump.
+    @ObservationIgnored var grabOffset: CGSize = .zero
+    @ObservationIgnored var liftedSize: CGSize = .zero
+    /// Each tile on screen and where it is right now.
+    @ObservationIgnored var frames: [AACWord.ID: CGRect] = [:]
+    @ObservationIgnored var scrollGeometry: ScrollGeometry?
+    /// The page's scroll view, found when the hold starts, for scrolling near the edges.
+    @ObservationIgnored weak var scrollView: UIScrollView?
+    /// How far down the scroll view's frame the finger is (stays put while the page scrolls).
+    @ObservationIgnored var fingerInScrollView: CGFloat = 0
+
+    @ObservationIgnored var columns = 1
+    /// When the last drag ended, so the tap that comes with lifting the finger is ignored.
+    @ObservationIgnored var droppedAt = Date.distantPast
+
+    var justDropped: Bool { Date.now.timeIntervalSince(droppedAt) < 0.3 }
+    /// The grid's places at the start of the drag, in the page's coordinates (so scrolling
+    /// doesn't move them): each tile's frame when every tile is on screen (Phrases, whose rows
+    /// can differ in height), or else the first place and the step between places (a lazy
+    /// grid of same-size word tiles, where tiles off screen aren't built).
+    @ObservationIgnored private var slotFrames: [CGRect]?
+    @ObservationIgnored private var slotOrigin: CGPoint = .zero
+    @ObservationIgnored private var slotStep: CGSize = .zero
+
+    /// How far the page has scrolled. Only differences matter (slots are captured and looked
+    /// up with the same offset), so either source works as long as one is used throughout.
+    private var scrollOffset: CGFloat {
+        scrollView?.contentOffset.y ?? scrollGeometry?.contentOffset.y ?? 0
+    }
+
+    func captureSlots(for words: [AACWord], columns: Int, spacing: CGFloat) {
+        let offset = scrollOffset
+        let known = words.enumerated().compactMap { index, word in
+            frames[word.id].map { (index, $0.offsetBy(dx: 0, dy: offset)) }
+        }
+        if known.count == words.count {
+            slotFrames = known.map(\.1)
+        } else if let (index, frame) = known.first {
+            slotFrames = nil
+            let columns = max(columns, 1)
+            let row = index / columns, column = index % columns
+            // The distance from one place to the next, measured between tiles on screen
+            // (centers, so a tile that's pressed or animating doesn't skew it). Going by one
+            // tile's size plus the spacing was a point off, which over a long auto-scroll
+            // added up to dropping the tile a whole row away from the finger.
+            var step = CGSize(width: frame.width + spacing, height: frame.height + spacing)
+            if let (otherIndex, other) = known.last(where: { $0.0 / columns != row }) {
+                step.height = (other.midY - frame.midY) / CGFloat(otherIndex / columns - row)
+            }
+            if let (otherIndex, other) = known.first(where: { $0.0 / columns == row && $0.0 != index }) {
+                step.width = (other.midX - frame.midX) / CGFloat(otherIndex % columns - column)
+            }
+            slotStep = step
+            // Each place's area runs halfway into the gaps around it, so there's no dead
+            // space between tiles.
+            slotOrigin = CGPoint(
+                x: frame.midX - (CGFloat(column) + 0.5) * step.width,
+                y: frame.midY - (CGFloat(row) + 0.5) * step.height
+            )
+        }
+        self.columns = max(columns, 1)
+    }
+
+    /// The index of the place under a point in the visible area, if any.
+    func slot(at point: CGPoint, count: Int) -> Int? {
+        let point = CGPoint(x: point.x, y: point.y + scrollOffset)
+        if let slotFrames {
+            return slotFrames.firstIndex { $0.contains(point) }
+        }
+        guard slotStep.width > 0, slotStep.height > 0 else { return nil }
+        let column = Int(((point.x - slotOrigin.x) / slotStep.width).rounded(.down))
+        let row = Int(((point.y - slotOrigin.y) / slotStep.height).rounded(.down))
+        guard (0..<columns).contains(column), row >= 0 else { return nil }
+        return min(row * columns + column, count - 1)
+    }
+}
+
+/// The copy of the held tile under the finger: a little bigger, with a shadow, like a lifted
+/// app icon on the Home Screen.
+private struct LiftedTile: View {
+    let word: AACWord
+    let growsToFitText: Bool
+    let drag: TileDrag
+    @Environment(WordBankStore.self) private var store
+
+    var body: some View {
+        WordTile(
+            word: word,
+            settings: store.settings,
+            isFavorite: store.isFavorite(word.id),
+            growsToFitText: growsToFitText,
+            usesGlass: false
+        )
+        .frame(width: drag.liftedSize.width, height: drag.liftedSize.height)
+        .scaleEffect(1.08)
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+        .offset(
+            x: drag.finger.x - drag.grabOffset.width,
+            y: drag.finger.y - drag.grabOffset.height
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .transition(.scale(scale: 0.95).combined(with: .opacity))
     }
 }
 
@@ -611,6 +925,157 @@ private struct WordTileMenu<MenuContent: View>: ViewModifier {
     }
 }
 
+/// While editing: the tile jiggles, can be held and dragged to a new place, and (for
+/// VoiceOver and Switch Control) has Move Earlier / Move Later actions. The drag is our own
+/// gesture, not the system's drag and drop: that froze the app the first time, and it
+/// sometimes started a second drag on whichever tile slid into place, moving the wrong one.
+private struct RearrangeableTile: ViewModifier {
+    let isActive: Bool
+    let word: AACWord
+    let words: [AACWord]
+    let isDragging: Bool
+    let drag: TileDrag
+    /// Saves a move right away (Move Earlier / Move Later).
+    let onMove: (IndexSet, Int) -> Void
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content
+                // Where the tile is, for finding the tile under the finger.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
+                    drag.frames[word.id] = frame
+                }
+                .onDisappear { drag.frames[word.id] = nil }
+                // The tile's place while it's held: an empty slot, like the Home Screen.
+                .opacity(isDragging ? 0 : 1)
+                .background {
+                    if isDragging {
+                        RoundedRectangle(cornerRadius: WordTile.cornerRadius, style: .continuous)
+                            .fill(.quaternary)
+                    }
+                }
+                .modifier(Jiggle(seed: word.id, isPaused: isDragging))
+                .accessibilityAction(named: "Move Earlier") { move(by: -1) }
+                .accessibilityAction(named: "Move Later") { move(by: 1) }
+        } else {
+            content
+        }
+    }
+
+    private func move(by step: Int) {
+        guard let index = words.firstIndex(where: { $0.id == word.id }) else { return }
+        let target = index + step
+        guard words.indices.contains(target) else { return }
+        withAnimation(.snappy) {
+            onMove(IndexSet(integer: index), step > 0 ? target + 1 : target)
+        }
+    }
+}
+
+/// Touch and hold a tile briefly, then drag it. A quick tap still selects, and moving the
+/// finger before the hold registers scrolls the page as usual.
+private struct HoldToDrag: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let drag: TileDrag
+    let onBegan: (CGPoint) -> Void
+    let onChanged: (CGPoint) -> Void
+    let onEnded: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.3
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    /// Lets the hold run alongside the tile's own tap, which would otherwise win.
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            // Never alongside the page's scrolling, so a swipe still scrolls and a held
+            // tile doesn't drag the page with it.
+            !(other is UIPanGestureRecognizer)
+        }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let location = context.converter.location(in: .named(TileDrag.space))
+        if recognizer.state == .began {
+            drag.scrollView = Self.scrollView(under: recognizer)
+        }
+        if let scrollView = drag.scrollView {
+            drag.fingerInScrollView = recognizer.location(in: scrollView).y - scrollView.contentOffset.y
+        }
+        switch recognizer.state {
+        case .began: onBegan(location)
+        case .changed: onChanged(location)
+        case .ended, .cancelled, .failed: onEnded()
+        default: break
+        }
+    }
+
+    /// The scroll view holding the touched tile.
+    private static func scrollView(under recognizer: UIGestureRecognizer) -> UIScrollView? {
+        guard let window = recognizer.view?.window else { return nil }
+        var view = window.hitTest(recognizer.location(in: window), with: nil)
+        while let current = view {
+            if let scrollView = current as? UIScrollView { return scrollView }
+            view = current.superview
+        }
+        return nil
+    }
+}
+
+/// A gentle wobble, like apps on the Home Screen while rearranging. It's a smooth sine
+/// sway worked out every frame (no back-and-forth animation that stops at each end), and it
+/// eases in when editing starts instead of snapping. Each tile gets its own tilt, speed, and
+/// starting point from its ID, so they never move in step. Off with Reduce Motion.
+private struct Jiggle: ViewModifier {
+    let seed: UUID
+    var isPaused = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// When this tile started jiggling, for the ease-in.
+    @State private var start = Date()
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            let bytes = seed.uuid
+            // Fractions from 0 to 1, from different bytes of the ID.
+            let a = Double(bytes.0) / 255
+            let b = Double(bytes.5) / 255
+            let c = Double(bytes.10) / 255
+            let degrees = 1.1 + a * 0.5           // 1.1° to 1.6° each way
+            let period = 0.26 + b * 0.06          // one full sway in 0.26 s to 0.32 s
+            let offset = c * 2 * .pi              // where in the sway it starts
+
+            TimelineView(.animation(paused: isPaused)) { context in
+                let elapsed = context.date.timeIntervalSince(start)
+                // Grows from still to full over a quarter second.
+                let ramp = isPaused ? 0 : min(1, elapsed / 0.25)
+                let angle = sin(elapsed * 2 * .pi / period + offset)
+                content
+                    .rotationEffect(.degrees(angle * degrees * ramp))
+            }
+            .onAppear { start = .now }
+            // After being dragged, ease back in instead of jumping to mid-sway.
+            .onChange(of: isPaused) { start = .now }
+        }
+    }
+}
+
 // MARK: - Category detail
 
 struct CategoryDetailView: View {
@@ -625,7 +1090,6 @@ struct CategoryDetailView: View {
     @Environment(WordBankStore.self) private var store
     @State private var wordEditor: WordEditorTarget?
     @State private var phraseEditor: PhraseEditorRequest?
-    @State private var isReordering = false
     /// Words picked while editing, to move or delete together.
     @State private var selection: Set<AACWord.ID> = []
     /// Words waiting to move into a category that's being created.
@@ -646,7 +1110,11 @@ struct CategoryDetailView: View {
                             .adaptiveGlassButtonStyle(prominent: true)
                     }
                 } else {
-                    WordGrid(words: category.words, selectedIDs: isEditing ? selection : nil) { word in
+                    WordGrid(
+                        words: category.words,
+                        selectedIDs: isEditing ? selection : nil,
+                        onMove: { store.moveWords(in: category.id, from: $0, to: $1) }
+                    ) { word in
                         if isEditing {
                             selection.formSymmetricDifference([word.id])
                         } else {
@@ -713,13 +1181,6 @@ struct CategoryDetailView: View {
                         AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Reorder Words", systemImage: "arrow.up.arrow.down") {
-                            isReordering = true
-                        }
-                        .disabled(category.words.count < 2)
-                    }
-                    AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
-                    ToolbarItem(placement: .primaryAction) {
                         Button("Add Word", systemImage: "plus") {
                             wordEditor = .new
                         }
@@ -739,9 +1200,6 @@ struct CategoryDetailView: View {
             }
             .sheet(item: $wordEditor) { target in
                 WordEditorView(target: target, categoryID: categoryID)
-            }
-            .sheet(isPresented: $isReordering) {
-                ReorderWordsView(categoryID: categoryID)
             }
             .sheet(item: $phraseEditor) { request in
                 PhraseEditorView(target: request.target, initialText: request.initialText)
@@ -906,7 +1364,6 @@ struct FavoritesDetailView: View {
     @Environment(WordBankStore.self) private var store
     @State private var wordEditor: WordEditorRequest?
     @State private var phraseEditor: PhraseEditorRequest?
-    @State private var isReordering = false
     /// Favorites picked while editing, to remove together.
     @State private var selection: Set<AACWord.ID> = []
 
@@ -921,7 +1378,11 @@ struct FavoritesDetailView: View {
                     Text("Touch and hold a word or phrase and choose Add to Favorites. Favorites appear first on the keyboard.")
                 }
             } else {
-                WordGrid(words: favorites, selectedIDs: isEditing ? selection : nil) { word in
+                WordGrid(
+                    words: favorites,
+                    selectedIDs: isEditing ? selection : nil,
+                    onMove: { store.moveFavorites(from: $0, to: $1) }
+                ) { word in
                     if isEditing {
                         selection.formSymmetricDifference([word.id])
                     } else {
@@ -967,13 +1428,6 @@ struct FavoritesDetailView: View {
                         Button("Edit") { withAnimation { isEditing = true } }
                             .disabled(favorites.isEmpty)
                     }
-                    AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Reorder Favorites", systemImage: "arrow.up.arrow.down") {
-                        isReordering = true
-                    }
-                    .disabled(favorites.count < 2)
                 }
             }
         }
@@ -985,9 +1439,6 @@ struct FavoritesDetailView: View {
         .sheet(item: $phraseEditor) { request in
             PhraseEditorView(target: request.target)
         }
-        .sheet(isPresented: $isReordering) {
-            ReorderFavoritesView()
-        }
     }
 
     /// Opens the word editor for words, or the phrase builder for phrases.
@@ -996,35 +1447,6 @@ struct FavoritesDetailView: View {
             wordEditor = WordEditorRequest(target: .edit(word.id), categoryID: categoryID)
         } else {
             phraseEditor = PhraseEditorRequest(target: .edit(word.id))
-        }
-    }
-}
-
-struct ReorderFavoritesView: View {
-    @Environment(WordBankStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(store.bank.favorites) { word in
-                    Label {
-                        Text(word.text)
-                    } icon: {
-                        PictogramView(word: word, size: 28)
-                    }
-                }
-                .onMove { store.moveFavorites(from: $0, to: $1) }
-                .onDelete { store.removeFavorites(at: $0) }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("Reorder Favorites")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    AdaptiveConfirmButton { dismiss() }
-                }
-            }
         }
     }
 }
@@ -1041,7 +1463,6 @@ struct PhrasesDetailView: View {
     @Environment(WordBankStore.self) private var store
     @State private var phraseEditor: PhraseEditorRequest?
     @State private var isShowingPlayground = false
-    @State private var isReordering = false
     /// Phrases picked while editing, to delete together.
     @State private var selection: Set<AACWord.ID> = []
     @State private var isConfirmingDelete = false
@@ -1063,7 +1484,12 @@ struct PhrasesDetailView: View {
                     )
                 }
             } else {
-                WordGrid(words: phrases, growsToFitText: true, selectedIDs: isEditing ? selection : nil) { phrase in
+                WordGrid(
+                    words: phrases,
+                    growsToFitText: true,
+                    selectedIDs: isEditing ? selection : nil,
+                    onMove: { store.movePhrases(from: $0, to: $1) }
+                ) { phrase in
                     if isEditing {
                         selection.formSymmetricDifference([phrase.id])
                     } else {
@@ -1130,13 +1556,6 @@ struct PhrasesDetailView: View {
                     AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Reorder Phrases", systemImage: "arrow.up.arrow.down") {
-                        isReordering = true
-                    }
-                    .disabled(phrases.count < 2)
-                }
-                AdaptiveToolbarSpacer(.fixed, placement: .primaryAction)
-                ToolbarItem(placement: .primaryAction) {
                     NewPhraseButton(
                         onCreate: { phraseEditor = PhraseEditorRequest(target: .new) },
                         onPlayground: { isShowingPlayground = true }
@@ -1149,9 +1568,6 @@ struct PhrasesDetailView: View {
         .sheet(item: $phraseEditor) { request in
             PhraseEditorView(target: request.target, initialText: request.initialText)
         }
-        .sheet(isPresented: $isReordering) {
-            ReorderPhrasesView()
-        }
         .fullScreenCover(isPresented: $isShowingPlayground) {
             PhrasePlaygroundView()
         }
@@ -1162,36 +1578,6 @@ extension PhrasesDetailView {
     private var selectionTitle: String {
         guard isEditing, !selection.isEmpty else { return "Phrases" }
         return "\(selection.count) Selected"
-    }
-}
-
-struct ReorderPhrasesView: View {
-    @Environment(WordBankStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(store.bank.phrases) { phrase in
-                    Label {
-                        Text(phrase.text)
-                    } icon: {
-                        // The picture is decoration; VoiceOver reads just the phrase.
-                        PictogramView(word: phrase, size: 28)
-                    }
-                }
-                .onMove { store.movePhrases(from: $0, to: $1) }
-                .onDelete { store.deletePhrases(at: $0) }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("Reorder Phrases")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    AdaptiveConfirmButton { dismiss() }
-                }
-            }
-        }
     }
 }
 
@@ -1477,40 +1863,6 @@ private struct DeletedItemSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-    }
-}
-
-// MARK: - Reorder
-
-struct ReorderWordsView: View {
-    let categoryID: AACCategory.ID
-
-    @Environment(WordBankStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(store.category(categoryID)?.words ?? []) { word in
-                    Label {
-                        Text(word.text)
-                    } icon: {
-                        // The picture is decoration; VoiceOver reads just the word.
-                        PictogramView(word: word, size: 28)
-                    }
-                }
-                .onMove { store.moveWords(in: categoryID, from: $0, to: $1) }
-                .onDelete { store.deleteWords(in: categoryID, at: $0) }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("Reorder Words")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    AdaptiveConfirmButton { dismiss() }
-                }
-            }
-        }
     }
 }
 

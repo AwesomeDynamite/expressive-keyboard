@@ -24,6 +24,10 @@ struct WordTile: View {
     /// shorter than a word tile. The app's Phrases use this, so phrases are laid out like
     /// words with the same widths and gaps. The keyboard keeps every tile the same height.
     var growsToFitText = false
+    /// Off while the app's tiles jiggle to be rearranged: Liquid Glass doesn't turn with a
+    /// rotated tile (it smeared into a blurry double outline), so a solid fill stands in.
+    /// The keyboard always uses glass.
+    var usesGlass = true
 
     static let cornerRadius: CGFloat = 14
     private var cornerRadius: CGFloat { Self.cornerRadius }
@@ -62,7 +66,7 @@ struct WordTile: View {
                 word: word,
                 settings: settings,
                 isSelected: isSelected,
-                glass: glass,
+                glass: usesGlass ? glass : nil,
                 cornerRadius: cornerRadius
             )
             .accessibilityElement(children: .ignore)
@@ -149,7 +153,7 @@ private extension View {
         word: AACWord,
         settings: KeyboardSettings,
         isSelected: Bool?,
-        glass: AdaptiveGlass,
+        glass: AdaptiveGlass?,
         cornerRadius: CGFloat
     ) -> some View {
         self
@@ -170,7 +174,7 @@ private extension View {
                         .strokeBorder(Color.accentColor, lineWidth: 3)
                 }
             }
-            .adaptiveGlass(glass, in: .rect(cornerRadius: cornerRadius))
+            .modifier(TileBackground(word: word, settings: settings, glass: glass, cornerRadius: cornerRadius))
             .overlay {
                 if settings.colorCoding, isSelected != true {
                     RoundedRectangle(cornerRadius: cornerRadius)
@@ -178,5 +182,31 @@ private extension View {
                 }
             }
             .contentShape(.rect(cornerRadius: cornerRadius))
+    }
+}
+
+/// The tile's glass, or (when `glass` is nil) a solid fill in the same colors.
+private struct TileBackground: ViewModifier {
+    let word: AACWord
+    let settings: KeyboardSettings
+    let glass: AdaptiveGlass?
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if let glass {
+            content.adaptiveGlass(glass, in: .rect(cornerRadius: cornerRadius))
+        } else {
+            content.background {
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .overlay {
+                        if settings.colorCoding {
+                            shape.fill(word.kind.color.opacity(0.3))
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+            }
+        }
     }
 }

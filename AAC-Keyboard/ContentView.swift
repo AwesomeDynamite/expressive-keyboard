@@ -8,14 +8,15 @@
 import SwiftUI
 
 /// Root of the app: Word Bank, Customize, and Settings tabs. iPhone (including the iPhone Duo,
-/// folded or unfolded) shows them along the bottom; iPad shows them as the floating tab bar
-/// at the top, like Apple's own iPad apps, with the Word Bank's category sidebar below.
+/// folded or unfolded) shows them along the bottom; iPad puts them, along with Favorites,
+/// Phrases, and every category, in one sidebar like Music (see WordBankSidebarView).
 /// The first time the app opens, a setup guide walks through adding the keyboard.
 struct ContentView: View {
     @Environment(WordBankStore.self) private var store
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("hasAgreedToPrivacyPolicy") private var hasAgreedToPrivacyPolicy = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         tabs
@@ -56,8 +57,19 @@ struct ContentView: View {
         }
     }
 
-    /// Tabs along the bottom on iPhone, and at the top on iPad.
+    /// Tabs along the bottom on iPhone. On a full-width iPad, one sidebar holds everything
+    /// instead, like Music. Only on iPad: the unfolded iPhone Duo is wide too, but iOS shows
+    /// that style there as a bare tab bar with no sidebar, which would hide the categories.
+    @ViewBuilder
     private var tabs: some View {
+        if horizontalSizeClass == .regular, UIDevice.current.userInterfaceIdiom == .pad {
+            WordBankSidebarView()
+        } else {
+            compactTabs
+        }
+    }
+
+    private var compactTabs: some View {
         TabView {
             Tab("Word Bank", systemImage: "square.grid.2x2.fill") {
                 WordBankView()

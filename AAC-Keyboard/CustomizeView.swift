@@ -27,17 +27,6 @@ struct CustomizeView: View {
         min(store.settings.keyboardHeight, max(availableHeight * 0.45, 200))
     }
 
-    /// Voices for the person's current language, best quality first.
-    private var voices: [AVSpeechSynthesisVoice] {
-        let language = String(AVSpeechSynthesisVoice.currentLanguageCode().prefix(2))
-        return AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(language) }
-            .sorted {
-                if $0.quality != $1.quality { return $0.quality.rawValue > $1.quality.rawValue }
-                return $0.name < $1.name
-            }
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -160,12 +149,12 @@ struct CustomizeView: View {
                     }
                 }
 
-                Picker("Voice", selection: $store.settings.voiceIdentifier) {
-                    Text("System Default").tag(String?.none)
-                    ForEach(voices, id: \.identifier) { voice in
-                        Text(voiceName(voice)).tag(Optional(voice.identifier))
-                    }
+                NavigationLink {
+                    VoicePickerView()
+                } label: {
+                    LabeledContent("Voice", value: VoicePickerView.name(of: store.settings))
                 }
+                .accessibilityIdentifier("voicePicker")
 
                 Button("Test Voice", systemImage: "play.fill") {
                     synthesizer.stopSpeaking(at: .immediate)
@@ -214,16 +203,193 @@ struct CustomizeView: View {
             .formatted(.measurement(width: .abbreviated, usage: .asProvided))
     }
 
-    private func voiceName(_ voice: AVSpeechSynthesisVoice) -> String {
-        switch voice.quality {
-        case .premium: "\(voice.name) (Premium)"
-        case .enhanced: "\(voice.name) (Enhanced)"
-        default: voice.name
+}
+
+// MARK: - Voice
+
+/// Every voice the keyboard can speak with: the person's own Personal Voice, the standard
+/// and downloaded voices for their language, and the fun voices VoiceOver offers too.
+/// Tapping a voice picks it and plays a sample.
+struct VoicePickerView: View {
+    @Environment(WordBankStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var synthesizer = AVSpeechSynthesizer()
+    @State private var personalVoiceStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
+    /// Read when the page opens and again after Personal Voice is allowed, which adds voices.
+    @State private var allVoices = AVSpeechSynthesisVoice.speechVoices()
+
+    private var personalVoices: [AVSpeechSynthesisVoice] {
+        allVoices.filter { $0.voiceTraits.contains(.isPersonalVoice) }
+    }
+
+    /// The person's language, best quality first, then by name.
+    private var languageVoices: [AVSpeechSynthesisVoice] {
+        let language = String(AVSpeechSynthesisVoice.currentLanguageCode().prefix(2))
+        return allVoices
+            .filter { $0.language.hasPrefix(language) && !$0.voiceTraits.contains(.isPersonalVoice) }
+            .sorted {
+                if $0.quality != $1.quality { return $0.quality.rawValue > $1.quality.rawValue }
+                return $0.name < $1.name
+            }
+    }
+
+    private var standardVoices: [AVSpeechSynthesisVoice] {
+        languageVoices.filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
+    }
+
+    private var funVoices: [AVSpeechSynthesisVoice] {
+        languageVoices.filter { $0.voiceTraits.contains(.isNoveltyVoice) }
+    }
+
+    var body: some View {
+        List {
+            personalVoiceSection
+
+            Section {
+                row(title: "System Default", subtitle: nil, identifier: nil, isPersonal: false)
+                ForEach(standardVoices, id: \.identifier) { voice in
+                    row(for: voice)
+                }
+            } header: {
+                Text("Voices")
+            } footer: {
+                Text("Download more natural-sounding Enhanced and Premium voices in Settings › Accessibility › Spoken Content › Voices.")
+            }
+
+            if !funVoices.isEmpty {
+                Section("Fun Voices") {
+                    ForEach(funVoices, id: \.identifier) { voice in
+                        row(for: voice)
+                    }
+                }
+            }
         }
+        .navigationTitle("Voice")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            personalVoiceStatus = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
+            allVoices = AVSpeechSynthesisVoice.speechVoices()
+        }
+        .onDisappear {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+
+    @ViewBuilder
+    private var personalVoiceSection: some View {
+        switch personalVoiceStatus {
+        case .unsupported:
+            EmptyView()
+        case .authorized:
+            Section {
+                if personalVoices.isEmpty {
+                    Text("No Personal Voice yet")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(personalVoices, id: \.identifier) { voice in
+                        row(for: voice)
+                    }
+                }
+            } header: {
+                Text("Personal Voice")
+            } footer: {
+                Text("Make a Personal Voice in Settings › Accessibility › Personal Voice. The first time the keyboard speaks with it, it asks for permission too.")
+            }
+        case .denied:
+            Section {
+                Button("Open Settings", systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+            } header: {
+                Text("Personal Voice")
+            } footer: {
+                Text("To speak with your Personal Voice, allow Expressive Keyboard in Settings › Accessibility › Personal Voice.")
+            }
+        default:
+            Section {
+                Button("Use Personal Voice", systemImage: "person.wave.2.fill") {
+                    Task {
+                        personalVoiceStatus = await AVSpeechSynthesizer.requestPersonalVoiceAuthorization()
+                        allVoices = AVSpeechSynthesisVoice.speechVoices()
+                    }
+                }
+            } header: {
+                Text("Personal Voice")
+            } footer: {
+                Text("Speak with a voice that sounds like you. Make one in Settings › Accessibility › Personal Voice.")
+            }
+        }
+    }
+
+    private func row(for voice: AVSpeechSynthesisVoice) -> some View {
+        row(
+            title: voice.name,
+            subtitle: Self.qualityName(voice.quality),
+            identifier: voice.identifier,
+            isPersonal: voice.voiceTraits.contains(.isPersonalVoice)
+        )
+    }
+
+    private func row(title: String, subtitle: String?, identifier: String?, isPersonal: Bool) -> some View {
+        let isChosen = store.settings.voiceIdentifier == identifier
+        return Button {
+            store.settings.voiceIdentifier = identifier
+            store.settings.usesPersonalVoice = isPersonal
+            synthesizer.stopSpeaking(at: .immediate)
+            synthesizer.speak(SpeechHelper.utterance(for: String(localized: "Hi! This is how I sound."), settings: store.settings))
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(title)
+                        .foregroundStyle(Color.primary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if isChosen {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityHint("Plays a sample")
+    }
+
+    private static func qualityName(_ quality: AVSpeechSynthesisVoiceQuality) -> String? {
+        switch quality {
+        case .premium: String(localized: "Premium")
+        case .enhanced: String(localized: "Enhanced")
+        default: nil
+        }
+    }
+
+    /// The chosen voice's name for the Customize row, or "System Default".
+    static func name(of settings: KeyboardSettings) -> String {
+        guard let identifier = settings.voiceIdentifier,
+              let voice = AVSpeechSynthesisVoice(identifier: identifier) else {
+            return String(localized: "System Default")
+        }
+        return voice.name
     }
 }
 
 #Preview {
     CustomizeView()
         .environment(WordBankStore())
+}
+
+#Preview("Voice") {
+    NavigationStack {
+        VoicePickerView()
+    }
+    .environment(WordBankStore())
 }

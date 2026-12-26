@@ -3,8 +3,9 @@
 //  AAC-Keyboard
 //
 //  The step-by-step guide shown the first time the app opens: what the app does, how to
-//  add the keyboard, why Full Access helps, a field to try it, the Apple Intelligence
-//  features (only on devices that support Apple Intelligence), and a few tips.
+//  add the keyboard, why Full Access helps, a field to try it, a diagram of the keyboard,
+//  the On-Device AI features (only on devices that support Apple Intelligence), a few
+//  tips, and how to get around the app.
 //  It can be opened again from Settings › Keyboard Setup Guide.
 //
 
@@ -15,7 +16,7 @@ struct OnboardingView: View {
     var onFinish: () -> Void
 
     private enum Step: Int, CaseIterable, Hashable {
-        case welcome, addKeyboard, fullAccess, tryIt, intelligence, tips
+        case welcome, addKeyboard, fullAccess, tryIt, keyboardTour, intelligence, tips, gettingAround
     }
 
     /// The pages pushed after the welcome page, like any navigation stack, so the person
@@ -59,8 +60,10 @@ struct OnboardingView: View {
                 case .addKeyboard: addKeyboard
                 case .fullAccess: fullAccess
                 case .tryIt: tryIt
+                case .keyboardTour: keyboardTour
                 case .intelligence: intelligence
                 case .tips: tips
+                case .gettingAround: gettingAround
                 }
             }
             .padding(.horizontal, 24)
@@ -156,6 +159,28 @@ struct OnboardingView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+        }
+    }
+
+    private var keyboardTour: some View {
+        VStack(spacing: 20) {
+            header(
+                symbol: "keyboard",
+                title: "How the Keyboard Works",
+                subtitle: "What each part of Expressive Keyboard does."
+            )
+            KeyboardGuideDiagram(showsIntelligence: [.available, .turnedOff, .notReady].contains(aiStatus))
+        }
+    }
+
+    private var gettingAround: some View {
+        VStack(spacing: 20) {
+            header(
+                symbol: "map.fill",
+                title: "Getting Around",
+                subtitle: "Where to find everything in the app."
+            )
+            AppNavigationGuide()
         }
     }
 

@@ -553,6 +553,8 @@ class KeyboardViewController: UIInputViewController {
     }
 
     private func speak(_ text: String) {
+        // A Personal Voice needs the keyboard's own permission; ask the first time.
+        SpeechHelper.requestPersonalVoiceIfNeeded(settings: state.settings)
         // Interrupt any current speech so rapid taps stay responsive.
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)

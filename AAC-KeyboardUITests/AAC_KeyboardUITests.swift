@@ -48,11 +48,15 @@ final class MainScreensUITests: XCTestCase {
         continueButton.tap()
         XCTAssertTrue(app.staticTexts["Try It Out"].waitForExistence(timeout: 3))
         continueButton.tap()
+        XCTAssertTrue(app.staticTexts["How the Keyboard Works"].waitForExistence(timeout: 3))
+        continueButton.tap()
         // Devices that support Apple Intelligence get an On-Device AI step next.
         if app.staticTexts["On-Device AI"].waitForExistence(timeout: 2) {
             continueButton.tap()
         }
         XCTAssertTrue(app.staticTexts["A Few Tips"].waitForExistence(timeout: 3))
+        continueButton.tap()
+        XCTAssertTrue(app.staticTexts["Getting Around"].waitForExistence(timeout: 3))
         XCTAssertEqual(continueButton.label, "Get Started")
         continueButton.tap()
 
@@ -185,7 +189,7 @@ final class MainScreensUITests: XCTestCase {
         app.launchArguments = ["-skipOnboarding"]
         app.launch()
 
-        let recentlyDeleted = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Recently Deleted'")).firstMatch
+        let recentlyDeleted = sidebarItem("Recently Deleted")
         recentlyDeleted.scrollIntoView(swipingOn: app.collectionViews.firstMatch)
         recentlyDeleted.tap()
 
@@ -347,9 +351,15 @@ final class MainScreensUITests: XCTestCase {
     }
 
     /// On iPhone the search field hides above the list until you pull the list down.
+    /// On iPad it's on the sidebar's Search page.
     @discardableResult
     private func revealSearchField() -> Bool {
         if searchField.waitForExistence(timeout: 3) { return true }
+        let searchPage = sidebarItem("Search")
+        if searchPage.exists {
+            searchPage.tap()
+            if searchField.waitForExistence(timeout: 3) { return true }
+        }
         for _ in 0..<3 {
             app.collectionViews.firstMatch.swipeDown()
             if searchField.waitForExistence(timeout: 2) { return true }
@@ -399,19 +409,44 @@ final class MainScreensUITests: XCTestCase {
     }
 
     /// Opens a screen from the tab bar (iPhone, including the iPhone Duo, whose tabs can sit
-    /// on the side) or the sidebar buttons (iPad).
+    /// on the side) or the sidebar (iPad).
     private func openScreen(_ name: String) {
         let tab = app.tabBars.buttons[name]
-        let button = app.buttons[name].firstMatch
         if tab.waitForExistence(timeout: 3) {
             tab.tap()
-        } else if button.exists {
-            button.tap()
+            return
+        }
+        // The iPad sidebar's Customize and Settings rows.
+        let sidebarRow = app.buttons["sidebar-\(name.lowercased())"]
+        if sidebarRow.exists {
+            sidebarRow.tap()
+            return
+        }
+        let item = sidebarItem(name)
+        if item.exists {
+            item.tap()
         } else if name != "Word Bank" {
             XCTFail("Couldn't find \(name)")
         }
-        // On iPad the word bank is the sidebar, which is always showing, so there's no
-        // "Word Bank" button to tap.
+        // On iPad the word bank's pages are in the sidebar, so there's no "Word Bank" item.
+    }
+
+    /// A row in the iPad sidebar (or a button elsewhere) whose label starts with `name`.
+    private func sidebarItem(_ name: String) -> XCUIElement {
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", name)
+        let queries = [
+            app.buttons.matching(predicate),
+            app.buttons.containing(predicate),
+            app.cells.matching(predicate),
+            app.cells.containing(predicate),
+            app.staticTexts.matching(predicate),
+        ]
+        // Give the screen a moment to settle, then take the first kind that's there.
+        _ = queries[0].firstMatch.waitForExistence(timeout: 2)
+        for query in queries where query.firstMatch.exists {
+            return query.firstMatch
+        }
+        return queries[0].firstMatch
     }
 }
 

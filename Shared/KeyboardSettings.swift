@@ -121,6 +121,9 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
     var speechRate: Double = Double(AVSpeechUtteranceDefaultSpeechRate)
     /// Identifier of the chosen `AVSpeechSynthesisVoice`, or `nil` for the system default.
     var voiceIdentifier: String?
+    /// Whether `voiceIdentifier` is the person's own Personal Voice, which the keyboard has to
+    /// ask permission for before it can use it.
+    var usesPersonalVoice = false
     /// A light tap felt on every key press, like the system keyboard's haptic feedback.
     var hapticFeedback = true
     /// Language of the built-in words and predictions. English is the only one so far.
@@ -157,6 +160,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
         speakWords = try container.decodeIfPresent(Bool.self, forKey: .speakWords) ?? defaults.speakWords
         speechRate = try container.decodeIfPresent(Double.self, forKey: .speechRate) ?? defaults.speechRate
         voiceIdentifier = try container.decodeIfPresent(String.self, forKey: .voiceIdentifier)
+        usesPersonalVoice = try container.decodeIfPresent(Bool.self, forKey: .usesPersonalVoice) ?? defaults.usesPersonalVoice
         hapticFeedback = try container.decodeIfPresent(Bool.self, forKey: .hapticFeedback) ?? defaults.hapticFeedback
         // An unknown language (e.g. from a newer version) falls back to the default.
         language = (try? container.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? defaults.language
@@ -191,6 +195,14 @@ nonisolated enum SpeechHelper {
             utterance.voice = AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
         }
         return utterance
+    }
+
+    /// Asks once for permission to use Personal Voice when it's the chosen voice. Until it's
+    /// granted, speech falls back to the standard voice for the language.
+    static func requestPersonalVoiceIfNeeded(settings: KeyboardSettings) {
+        guard settings.usesPersonalVoice,
+              AVSpeechSynthesizer.personalVoiceAuthorizationStatus == .notDetermined else { return }
+        AVSpeechSynthesizer.requestPersonalVoiceAuthorization { _ in }
     }
 }
 

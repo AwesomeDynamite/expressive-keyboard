@@ -1,0 +1,309 @@
+//
+//  KeyboardGuideViews.swift
+//  AAC-Keyboard
+//
+//  Two pages of the setup guide: a labeled diagram of the keyboard (for iPhone or iPad),
+//  and how to get around the app on this device.
+//
+
+import SwiftUI
+
+// MARK: - Keyboard diagram
+
+/// The device whose keyboard the diagram shows. The keys differ a little: iPad adds the
+/// globe and Hide Keyboard keys; on iPhone the globe sits below the keyboard.
+enum KeyboardGuidePlatform: String, CaseIterable, Identifiable {
+    case iPhone, iPad
+    var id: Self { self }
+
+    static var current: Self {
+        UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
+    }
+}
+
+/// One numbered part of the keyboard, shown on the diagram and explained below it.
+private struct KeyboardPart: Identifiable {
+    enum Kind { case suggestions, categories, words, key(String), text(String), space }
+    let number: Int
+    let kind: Kind
+    let title: String
+    let text: String
+    var id: Int { number }
+}
+
+/// "How the Keyboard Works": a drawing of the keyboard with numbered badges, then what
+/// each numbered part does. A picker switches between the iPhone and iPad layouts.
+struct KeyboardGuideDiagram: View {
+    @State var platform: KeyboardGuidePlatform = .current
+    /// Mentions the Intelligence button where On-Device AI can work.
+    var showsIntelligence = false
+
+    private var parts: [KeyboardPart] {
+        var parts: [KeyboardPart] = [
+            KeyboardPart(number: 1, kind: .suggestions, title: "Suggestions",
+                         text: "Words that might come next. Tap one to add it."),
+            KeyboardPart(number: 2, kind: .categories, title: "Categories",
+                         text: showsIntelligence
+                            ? "Favorites, Phrases, and your categories. Swipe sideways for more. The ✨ Intelligence button at the start appears when On-Device AI is on."
+                            : "Favorites, Phrases, and your categories. Swipe sideways for more."),
+            KeyboardPart(number: 3, kind: .words, title: "Words",
+                         text: "Tap a word to type it. If speaking is on, you'll hear it too."),
+        ]
+        var keys: [(KeyboardPart.Kind, String, String)] = []
+        if platform == .iPad {
+            keys.append((.key("globe"), "Next Keyboard", "Switches to your other keyboards."))
+        }
+        keys += [
+            (.text("123"), "Numbers and Symbols", "Shows punctuation, numbers, and symbols. Tap ABC to go back to words."),
+            (.key("speaker.wave.2.fill"), "Speaking On or Off", "Turns speaking each word on or off."),
+            (.space, "Space", "Adds a space."),
+            (.key("text.bubble.fill"), "Speak Sentence", "Says everything you've typed out loud."),
+            (.key("delete.left"), "Delete", "Deletes the last word. Hold it to keep deleting."),
+            (.key("return"), "Return", "Starts a new line, or sends in some apps."),
+        ]
+        if platform == .iPad {
+            keys.append((.key("keyboard.chevron.compact.down"), "Hide Keyboard", "Puts the keyboard away."))
+        }
+        for (kind, title, text) in keys {
+            parts.append(KeyboardPart(number: parts.count + 1, kind: kind, title: title, text: text))
+        }
+        return parts
+    }
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Picker("Device", selection: $platform.animation(.snappy)) {
+                ForEach(KeyboardGuidePlatform.allCases) { platform in
+                    Text(platform.rawValue).tag(platform)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            drawing
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Diagram of the \(platform.rawValue) keyboard. Each numbered part is explained below.")
+
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(parts) { part in
+                    legendRow(part)
+                }
+            }
+
+            if platform == .iPhone {
+                Text("On iPhone, switch keyboards with the globe button below the keyboard. On a small screen, the speaking key may be hidden to make room.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    // MARK: Drawing
+
+    private var drawing: some View {
+        VStack(spacing: 8) {
+            // 1. Suggestions
+            HStack(spacing: 0) {
+                ForEach(Array(["I", "want", "help"].enumerated()), id: \.offset) { index, word in
+                    if index > 0 { Divider().frame(height: 18) }
+                    Text(word)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.vertical, 6)
+            .diagramBadge(1)
+
+            // 2. Categories
+            HStack(spacing: 6) {
+                chip("⭐", "Favorites", isSelected: true)
+                chip("🗣️", "Phrases")
+                chip("🍎", "Food")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .diagramBadge(2)
+
+            // 3. Words
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                GridRow {
+                    tile("🙋", "I", .yellow)
+                    tile("❤️", "like", .green)
+                    tile("🍕", "pizza", .orange)
+                    tile("👍", "yes", .pink)
+                }
+                GridRow {
+                    tile("🏃", "go", .green)
+                    tile("🏠", "home", .orange)
+                    tile("😊", "happy", .blue)
+                    tile("❓", "what", .purple)
+                }
+            }
+            .diagramBadge(3)
+
+            // Bottom row
+            bottomRow
+        }
+        .padding(10)
+        .background(Color(.systemGray5), in: .rect(cornerRadius: 22, style: .continuous))
+        .frame(maxWidth: platform == .iPad ? .infinity : 380)
+    }
+
+    private var bottomRow: some View {
+        let keyParts = parts.filter {
+            switch $0.kind {
+            case .key, .text, .space: true
+            default: false
+            }
+        }
+        let spaceIndex = keyParts.firstIndex { if case .space = $0.kind { true } else { false } } ?? 0
+        return HStack(spacing: 5) {
+            ForEach(keyParts) { part in
+                keyCap(part)
+                    .frame(maxWidth: keyParts.firstIndex { $0.id == part.id } == spaceIndex ? .infinity : nil)
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func keyCap(_ part: KeyboardPart) -> some View {
+        Group {
+            switch part.kind {
+            case .key(let symbol):
+                Image(systemName: symbol)
+                    .frame(minWidth: 22)
+            case .text(let text):
+                Text(text).font(.caption.weight(.semibold))
+                    .fixedSize()
+            case .space:
+                Text("space").font(.caption)
+                    .frame(maxWidth: .infinity)
+            default:
+                EmptyView()
+            }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 6)
+        .frame(height: 34)
+        .background(Color(.systemBackground), in: .rect(cornerRadius: 8, style: .continuous))
+        .overlay(alignment: .top) {
+            NumberBadge(number: part.number, size: 18)
+                .offset(y: -11)
+        }
+    }
+
+    private func chip(_ emoji: String, _ name: String, isSelected: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Text(emoji)
+            Text(name)
+        }
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .foregroundStyle(isSelected ? Color.white : Color.primary)
+        .background(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.systemBackground)), in: .capsule)
+    }
+
+    private func tile(_ emoji: String, _ word: String, _ color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(emoji).font(.title3)
+            Text(word).font(.caption2.weight(.medium))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.18), in: .rect(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(color.opacity(0.7), lineWidth: 1.5)
+        }
+    }
+
+    // MARK: Legend
+
+    private func legendRow(_ part: KeyboardPart) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            NumberBadge(number: part.number, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(part.title)
+                    .font(.headline)
+                Text(part.text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A numbered circle that ties a part of the diagram to its explanation.
+private struct NumberBadge: View {
+    let number: Int
+    let size: CGFloat
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: size * 0.55 * min(scale, 1.4), weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size * min(scale, 1.4), height: size * min(scale, 1.4))
+            .background(.tint, in: .circle)
+            .accessibilityLabel("\(number).")
+    }
+}
+
+private extension View {
+    /// Puts a numbered badge at the leading edge of a diagram row.
+    func diagramBadge(_ number: Int) -> some View {
+        padding(.leading, 26)
+            .overlay(alignment: .leading) {
+                NumberBadge(number: number, size: 20)
+            }
+    }
+}
+
+// MARK: - Getting around the app
+
+/// How the app is laid out on this device: tabs along the bottom on iPhone, one sidebar on
+/// a full-width iPad (see ContentView).
+struct AppNavigationGuide: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var usesSidebar: Bool {
+        horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if usesSidebar {
+                FeatureRow(symbol: "sidebar.left", title: "The sidebar", text: "Everything is in the sidebar on the left: Customize and Settings at the top, then Favorites, Phrases, and your categories. Tap one to open it on the right.")
+                FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of the sidebar to find any word. If it's not there, add it right from the search.")
+                FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit at the top of the sidebar to delete or reorder categories, and to select words. While editing, the words jiggle: drag one to move it.")
+                FeatureRow(symbol: "folder.badge.plus", title: "New categories", text: "Tap the folder button at the top of the sidebar to make a category.")
+                FeatureRow(symbol: "clock.fill", title: "Recently Added and Deleted", text: "These appear in the sidebar when there's something in them. Recover deleted words from Recently Deleted.")
+            } else {
+                FeatureRow(symbol: "square.grid.2x2.fill", title: "Word Bank", text: "The first tab at the bottom. Your Favorites, Phrases, and categories. Tap a category to see its words.")
+                FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Pull down in Word Bank to search for any word. If it's not there, add it right from the search.")
+                FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit to select words to move or delete. While editing, the words jiggle: drag one to put it in a new place.")
+                FeatureRow(symbol: "keyboard.badge.ellipsis.fill", title: "Customize", text: "The second tab. Button size, pictures, colors, sounds, and the voice, with a live preview.")
+                FeatureRow(symbol: "gearshape.fill", title: "Settings", text: "The third tab. On-Device AI, backing up and sharing your words, help, and this guide.")
+            }
+            FeatureRow(symbol: "hand.tap.fill", title: "Touch and hold", text: "Touch and hold a word for more, like Add to Favorites, Edit, or Move To.")
+        }
+    }
+}
+
+#Preview("Keyboard Diagram") {
+    ScrollView {
+        KeyboardGuideDiagram(showsIntelligence: true)
+            .padding()
+    }
+}
+
+#Preview("Getting Around") {
+    AppNavigationGuide()
+        .padding()
+}
