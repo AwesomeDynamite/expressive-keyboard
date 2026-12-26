@@ -1239,6 +1239,10 @@ struct RecentlyAddedView: View {
                         edit(word)
                     }
                     FavoriteMenuButton(wordID: word.id)
+                    // Like everywhere else, this moves it to Recently Deleted.
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        delete(word)
+                    }
                 }
             }
         }
@@ -1275,15 +1279,27 @@ struct RecentlyAddedView: View {
             phraseEditor = PhraseEditorRequest(target: .edit(word.id))
         }
     }
+
+    /// Deletes a word from its category, or a phrase.
+    private func delete(_ word: AACWord) {
+        if let categoryID = store.categoryID(containing: word.id) {
+            store.deleteWord(word.id, from: categoryID)
+        } else {
+            store.deletePhrase(word.id)
+        }
+    }
 }
 
 // MARK: - Recently Deleted
 
-/// Deleted words and phrases from the last 30 days. Tap one to put it back where it was.
+/// Deleted words and phrases from the last 30 days. Tap one to choose whether to recover
+/// it or delete it for good.
 struct RecentlyDeletedView: View {
     @Environment(WordBankStore.self) private var store
     @State private var isConfirmingDeleteAll = false
     @State private var pendingPermanentDelete: DeletedWord?
+    /// The item whose Recover / Delete Now sheet is showing.
+    @State private var chosenItem: DeletedWord?
 
     var body: some View {
         let items = store.recentlyDeleted
@@ -1296,8 +1312,8 @@ struct RecentlyDeletedView: View {
                     Text("Words and phrases you delete stay here for \(WordBankStore.recentDays) days, so you can get them back.")
                 }
             } else {
-                WordGrid(words: items.map(\.word), tapHint: "Recover") { word in
-                    store.recoverDeleted([word.id])
+                WordGrid(words: items.map(\.word), tapHint: "Shows options to recover or delete") { word in
+                    chosenItem = items.first { $0.id == word.id }
                 } menu: { word in
                     if let item = items.first(where: { $0.id == word.id }) {
                         Button("Recover to \(item.placeName)", systemImage: "arrow.uturn.backward") {
@@ -1309,7 +1325,7 @@ struct RecentlyDeletedView: View {
                     }
                 }
                 .safeAreaInset(edge: .top) {
-                    Text("Tap to recover. Items are deleted for good after \(WordBankStore.recentDays) days.")
+                    Text("Tap an item to recover or delete it. Items are deleted for good after \(WordBankStore.recentDays) days.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1321,6 +1337,16 @@ struct RecentlyDeletedView: View {
         }
         .navigationTitle("Recently Deleted")
         .navigationBarTitleDisplayMode(.inline)
+        // Shows the tapped item's picture, so you can see what you're getting back.
+        .sheet(item: $chosenItem) { item in
+            DeletedItemSheet(item: item) {
+                store.recoverDeleted([item.id])
+                chosenItem = nil
+            } deleteNow: {
+                store.deletePermanently([item.id])
+                chosenItem = nil
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -1367,6 +1393,72 @@ struct RecentlyDeletedView: View {
     }
 }
 
+/// What you see when you tap something in Recently Deleted: its tile, where it came from,
+/// how long it has left, and Recover / Delete Now.
+private struct DeletedItemSheet: View {
+    let item: DeletedWord
+    let recover: () -> Void
+    let deleteNow: () -> Void
+
+    @Environment(WordBankStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 140
+
+    private var daysLeft: Int {
+        let expires = item.deletedAt.addingTimeInterval(Double(WordBankStore.recentDays) * 86_400)
+        return max(1, Int((expires.timeIntervalSinceNow / 86_400).rounded(.up)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    WordTile(word: item.word, settings: store.settings, announcesKind: true, growsToFitText: true)
+                        .frame(width: tileWidth)
+                        .allowsHitTesting(false)
+
+                    VStack(spacing: 4) {
+                        Text("From \(item.placeName)")
+                            .font(.subheadline)
+                        Text("Deleted for good in \(daysLeft.counted("day")).")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .accessibilityElement(children: .combine)
+
+                    VStack(spacing: 10) {
+                        Button(action: recover) {
+                            Label("Recover", systemImage: "arrow.uturn.backward")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button(role: .destructive, action: deleteNow) {
+                            Label("Delete Now", systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .controlSize(.large)
+
+                    Text("Deleting now can't be undone.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+            }
+            .navigationTitle(item.word.text)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 // MARK: - Reorder
 
 struct ReorderWordsView: View {
@@ -1404,4 +1496,24 @@ struct ReorderWordsView: View {
 #Preview {
     WordBankView()
         .environment(WordBankStore())
+}
+
+#Preview("Deleted Item") {
+    let store = WordBankStore()
+    let category = store.bank.categories[0]
+    Text("Recently Deleted")
+        .sheet(isPresented: .constant(true)) {
+            DeletedItemSheet(
+                item: DeletedWord(
+                    word: category.words[0],
+                    categoryID: category.id,
+                    categoryName: category.name,
+                    categorySymbol: category.symbol,
+                    deletedAt: .now.addingTimeInterval(-3 * 86_400)
+                ),
+                recover: {},
+                deleteNow: {}
+            )
+        }
+        .environment(store)
 }

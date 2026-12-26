@@ -99,8 +99,23 @@ final class PictogramPackDownloader {
     private(set) var title = ""
     /// A message about the last download that didn't fully finish.
     var problem: String?
+    /// True for a moment after a download finishes, while the green checkmark shows.
+    private(set) var isShowingDone = false
+    /// The word being downloaded on its own (tapped in a pack), so its tile can show progress.
+    private(set) var singleWord: (packName: String, entry: MorePictogramPack.Entry)?
 
     private var task: Task<Void, Never>?
+    /// Bumped by each download, so an old one's "done" timer can't hide a newer one.
+    private var runID = 0
+
+    /// Showing progress, or the checkmark right after.
+    var isActive: Bool { isRunning || isShowingDone }
+
+    /// Whether `entry` is the word being downloaded on its own.
+    func isDownloadingSingle(_ entry: MorePictogramPack.Entry, inPackNamed packName: String) -> Bool {
+        guard let singleWord else { return false }
+        return singleWord.packName == packName && singleWord.entry == entry
+    }
 
     /// How many pictograms are fetched at the same time.
     private static let concurrentDownloads = 6
@@ -124,6 +139,8 @@ final class PictogramPackDownloader {
 
     /// Downloads a single word from a pack.
     func download(_ entry: MorePictogramPack.Entry, from pack: MorePictogramPack, into store: WordBankStore) {
+        guard !isRunning else { return }
+        singleWord = (pack.name, entry)
         start([(pack, entry)], title: entry.text, store: store)
     }
 
@@ -132,7 +149,13 @@ final class PictogramPackDownloader {
     }
 
     private func start(_ work: [(pack: MorePictogramPack, entry: MorePictogramPack.Entry)], title: String, store: WordBankStore) {
-        guard !isRunning, !work.isEmpty else { return }
+        guard !isRunning, !work.isEmpty else {
+            singleWord = nil
+            return
+        }
+        runID += 1
+        let thisRun = runID
+        isShowingDone = false
         isRunning = true
         completed = 0
         total = work.count
@@ -182,14 +205,31 @@ final class PictogramPackDownloader {
                 }
             }
             flush()
+            let wasStopped = Task.isCancelled
 
             if failures > 0, failures == completed {
                 problem = "Couldn't download pictograms. Check your internet connection and try again."
             } else if failures > 0 {
                 problem = "\(failures) pictograms couldn't be downloaded. Try again to get the rest."
             }
-            isRunning = false
             task = nil
+
+            // Like an App Store install: the ring becomes a green checkmark for a moment.
+            guard !wasStopped, failures == 0 else {
+                isRunning = false
+                singleWord = nil
+                return
+            }
+            withAnimation(.spring(duration: 0.45, bounce: 0.3)) {
+                isRunning = false
+                isShowingDone = true
+            }
+            try? await Task.sleep(for: .seconds(1.6))
+            guard runID == thisRun else { return }
+            withAnimation(.easeInOut(duration: 0.3)) {
+                isShowingDone = false
+                singleWord = nil
+            }
         }
     }
 
@@ -221,7 +261,7 @@ struct MoreWordsView: View {
 
         List {
             Section {
-                if downloader.isRunning {
+                if downloader.isActive {
                     DownloadProgressRow(downloader: downloader)
                 } else {
                     Button {
@@ -287,6 +327,9 @@ struct MoreWordsView: View {
         }
         .navigationTitle("Download More Words")
         .navigationBarTitleDisplayMode(.inline)
+        // One success tap when a download finishes, here so it plays once even while a
+        // pack's screen is open on top.
+        .sensoryFeedback(.success, trigger: downloader.isShowingDone) { _, isDone in isDone }
     }
 }
 
@@ -307,7 +350,7 @@ struct MoreWordsPackView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if downloader.isRunning {
+                if downloader.isActive {
                     DownloadProgressRow(downloader: downloader)
                         .padding()
                         .adaptiveGlass(.regular, in: .rect(cornerRadius: 16))
@@ -329,12 +372,23 @@ struct MoreWordsPackView: View {
                         Button {
                             downloader.download(entry, from: pack, into: store)
                         } label: {
-                            MoreWordCell(entry: entry, isAdded: isAdded)
+                            MoreWordCell(
+                                entry: entry,
+                                isAdded: isAdded,
+                                progress: downloader.isDownloadingSingle(entry, inPackNamed: pack.name)
+                                    ? (downloader.isShowingDone ? 1 : downloader.fractionCompleted)
+                                    : nil,
+                                isDone: downloader.isShowingDone
+                            )
                         }
                         .buttonStyle(.plain)
                         .disabled(isAdded || downloader.isRunning)
                         .accessibilityLabel(entry.text)
-                        .accessibilityValue(isAdded ? "Added" : "")
+                        .accessibilityValue(
+                            downloader.isDownloadingSingle(entry, inPackNamed: pack.name) && downloader.isRunning
+                                ? "Downloading"
+                                : (isAdded ? "Added" : "")
+                        )
                         .accessibilityHint(isAdded ? "" : "Adds this word")
                     }
                 }
@@ -359,6 +413,9 @@ struct MoreWordsPackView: View {
 private struct MoreWordCell: View {
     let entry: MorePictogramPack.Entry
     let isAdded: Bool
+    /// Download progress while this word is downloading on its own, otherwise `nil`.
+    var progress: Double?
+    var isDone = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -379,15 +436,23 @@ private struct MoreWordCell: View {
             .frame(width: 80, height: 80)
             // Pictograms are drawn for a white page, so keep it white in Dark Mode too.
             .background(.white, in: .rect(cornerRadius: 14))
+            .overlay {
+                if let progress {
+                    DownloadProgressCircle(fraction: progress, isDone: isDone)
+                        .padding(6)
+                        .background(.regularMaterial, in: .circle)
+                        .transition(.opacity)
+                }
+            }
             .overlay(alignment: .topTrailing) {
-                if isAdded {
+                if isAdded && progress == nil {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title3)
                         .foregroundStyle(.white, .green)
                         .padding(4)
                 }
             }
-            .opacity(isAdded ? 0.6 : 1)
+            .opacity(isAdded && progress == nil ? 0.6 : 1)
 
             Text(entry.text)
                 .font(.caption)
@@ -400,32 +465,98 @@ private struct MoreWordCell: View {
     }
 }
 
-/// Progress of the current download, with a Stop button.
+/// Progress of the current download, with an App Store–style ring you tap to stop. When it
+/// finishes the ring turns into a green checkmark.
 private struct DownloadProgressRow: View {
     let downloader: PictogramPackDownloader
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Downloading \(downloader.title)…")
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(downloader.isShowingDone
+                     ? "Downloaded \(downloader.title)"
+                     : "Downloading \(downloader.title)…")
                     .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button("Stop", role: .cancel) {
-                    downloader.cancel()
-                }
-                .buttonStyle(.borderless)
+                    .contentTransition(.opacity)
+                Text("\(downloader.completed.formatted()) of \(downloader.total.formatted())")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
             }
-            ProgressView(value: downloader.fractionCompleted)
-                .accessibilityLabel("Download progress")
-                .accessibilityValue("\(downloader.completed.formatted()) of \(downloader.total.formatted())")
-            Text("\(downloader.completed.formatted()) of \(downloader.total.formatted())")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                // The progress bar already says this.
-                .accessibilityHidden(true)
+            .accessibilityElement(children: .combine)
+            Spacer()
+            Button {
+                downloader.cancel()
+            } label: {
+                DownloadProgressCircle(
+                    fraction: downloader.isShowingDone ? 1 : downloader.fractionCompleted,
+                    isDone: downloader.isShowingDone
+                )
+                // Easier to hit than the ring alone.
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.borderless)
+            .disabled(downloader.isShowingDone)
+            .accessibilityLabel(downloader.isShowingDone ? "Downloaded" : "Stop Download")
+            .accessibilityValue(downloader.isShowingDone ? "" : "\(Int(downloader.fractionCompleted * 100)) percent")
         }
-        // Not combined into one element, so VoiceOver can still reach the Stop button.
+    }
+}
+
+/// The App Store's download control: a ring that fills as it goes with a stop square in the
+/// middle, which turns into a green circle with a checkmark that draws itself in.
+struct DownloadProgressCircle: View {
+    let fraction: Double
+    let isDone: Bool
+
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 28
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let lineWidth = max(2.5, size * 0.1)
+        ZStack {
+            if isDone {
+                ZStack {
+                    Circle()
+                        .fill(.green)
+                    if reduceMotion {
+                        checkmark
+                            .transition(.opacity)
+                    } else {
+                        // Draws itself in, stroke by stroke.
+                        checkmark
+                            .transition(.symbolEffect(.drawOn))
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
+            } else {
+                ZStack {
+                    Circle()
+                        .stroke(Color(.systemGray5), lineWidth: lineWidth)
+                    Circle()
+                        // A sliver shows even at 0%, so it reads as started.
+                        .trim(from: 0, to: max(fraction, 0.03))
+                        .stroke(.tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.25), value: fraction)
+                    RoundedRectangle(cornerRadius: size * 0.06)
+                        .fill(.tint)
+                        .frame(width: size * 0.3, height: size * 0.3)
+                }
+                .padding(lineWidth / 2)
+                .transition(.opacity)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var checkmark: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: size * 0.48, weight: .bold))
+            .foregroundStyle(.white)
     }
 }
 
@@ -434,4 +565,20 @@ private struct DownloadProgressRow: View {
         MoreWordsView()
     }
     .environment(WordBankStore())
+}
+
+#Preview("Download Circle") {
+    @Previewable @State var fraction = 0.35
+    @Previewable @State var isDone = false
+    VStack(spacing: 24) {
+        HStack(spacing: 24) {
+            DownloadProgressCircle(fraction: 0.35, isDone: false)
+            DownloadProgressCircle(fraction: 1, isDone: true)
+        }
+        DownloadProgressCircle(fraction: fraction, isDone: isDone)
+        Button(isDone ? "Reset" : "Finish") {
+            withAnimation(.spring(duration: 0.45, bounce: 0.3)) { isDone.toggle() }
+        }
+    }
+    .padding()
 }

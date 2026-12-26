@@ -32,7 +32,7 @@ struct SettingsView: View {
             Form {
                 // Laid out like Customize and the system Settings app: short rows with an
                 // icon, details on their own pages, and the credits at the bottom.
-                Section("Keyboard") {
+                Section {
                     Button {
                         isShowingSetupGuide = true
                     } label: {
@@ -41,10 +41,14 @@ struct SettingsView: View {
                     NavigationLink {
                         OnDeviceAISettingsView(status: aiStatus)
                     } label: {
-                        SettingsRow("On-Device AI", systemImage: "sparkles", value: aiSummary)
+                        SettingsRow("On-Device AI", systemImage: "sparkles", value: aiSummary, glows: true)
                     }
                     .accessibilityIdentifier("onDeviceAILink")
                     SettingsRow("Language", systemImage: "globe", value: store.settings.language.displayName)
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("More languages coming soon!")
                 }
 
                 Section {
@@ -119,7 +123,6 @@ struct SettingsView: View {
                     .accessibilityIdentifier("resetLink")
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("More languages coming soon!")
                         // Attribution required by the ARASAAC license (CC BY-NC-SA 4.0).
                         ARASAACLogo()
                         Text("Pictographic symbols are the property of the Government of Aragón and were created by Sergio Palao for [ARASAAC](https://arasaac.org), which distributes them under the [Creative Commons BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/4.0/) license.")
@@ -200,12 +203,15 @@ private struct SettingsRow: View {
     let systemImage: String
     var value: String?
     var opensElsewhere = false
+    /// Draws the icon in the On-Device AI gradient with a soft breathing glow.
+    var glows = false
 
-    init(_ title: LocalizedStringKey, systemImage: String, value: String? = nil, opensElsewhere: Bool = false) {
+    init(_ title: LocalizedStringKey, systemImage: String, value: String? = nil, opensElsewhere: Bool = false, glows: Bool = false) {
         self.title = title
         self.systemImage = systemImage
         self.value = value
         self.opensElsewhere = opensElsewhere
+        self.glows = glows
     }
 
     var body: some View {
@@ -216,8 +222,12 @@ private struct SettingsRow: View {
                 Text(title)
                     .foregroundStyle(Color.primary)
             } icon: {
-                Image(systemName: systemImage)
-                    .foregroundStyle(.tint)
+                if glows {
+                    GlowingSymbol(name: systemImage)
+                } else {
+                    Image(systemName: systemImage)
+                        .foregroundStyle(.tint)
+                }
             }
             Spacer()
             if let value {

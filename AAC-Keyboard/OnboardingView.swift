@@ -373,23 +373,25 @@ struct FeatureRow: View {
 
 /// An SF Symbol in the On-Device AI colors with a soft glow behind it that slowly breathes
 /// (still with Reduce Motion).
-private struct GlowingSymbol: View {
+struct GlowingSymbol: View {
     let name: String
-    let size: CGFloat
+    /// A fixed point size, or `nil` to use the surrounding font (for list-row icons).
+    var size: CGFloat?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBright = false
 
     var body: some View {
         let gradient = LinearGradient(colors: AppleIntelligenceText.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+        let font = size.map { Font.system(size: $0) }
         Image(systemName: name)
-            .font(.system(size: size))
+            .font(font)
             .foregroundStyle(gradient)
             .background {
                 Image(systemName: name)
-                    .font(.system(size: size))
+                    .font(font)
                     .foregroundStyle(gradient)
-                    .blur(radius: size * 0.3)
+                    .blur(radius: (size ?? 17) * 0.3)
                     .opacity(isBright ? 0.9 : 0.5)
             }
             .accessibilityHidden(true)
