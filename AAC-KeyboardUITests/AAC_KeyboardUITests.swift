@@ -172,6 +172,50 @@ final class MainScreensUITests: XCTestCase {
         XCTAssertTrue(searchResult("delete me").waitForNonExistence(timeout: 5))
     }
 
+    @MainActor
+    func testRecoveringAndDeletingFromRecentlyDeleted() throws {
+        app.launch()
+        addWord("bring back")
+        addWord("gone for good")
+        deleteFromEditor("bring back")
+        deleteFromEditor("gone for good")
+
+        // Relaunch (keeping the data) so the search isn't active.
+        app.terminate()
+        app.launchArguments = ["-skipOnboarding"]
+        app.launch()
+
+        let recentlyDeleted = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Recently Deleted'")).firstMatch
+        recentlyDeleted.scrollIntoView(swipingOn: app.collectionViews.firstMatch)
+        recentlyDeleted.tap()
+
+        // Recover: the sheet closes and the word leaves Recently Deleted.
+        let bringBack = deletedTile("bring back")
+        XCTAssertTrue(bringBack.waitForExistence(timeout: 5))
+        bringBack.tap()
+        let recover = app.buttons["recoverDeletedItem"]
+        XCTAssertTrue(recover.waitForExistence(timeout: 5))
+        recover.tap()
+        XCTAssertTrue(recover.waitForNonExistence(timeout: 5), "The sheet should close")
+        XCTAssertTrue(bringBack.waitForNonExistence(timeout: 5), "The word should leave Recently Deleted")
+
+        // Delete Now: same, and the other word is gone for good.
+        let goneForGood = deletedTile("gone for good")
+        XCTAssertTrue(goneForGood.waitForExistence(timeout: 5))
+        goneForGood.tap()
+        let deleteNow = app.buttons["deleteDeletedItemNow"]
+        XCTAssertTrue(deleteNow.waitForExistence(timeout: 5))
+        deleteNow.tap()
+        XCTAssertTrue(deleteNow.waitForNonExistence(timeout: 5), "The sheet should close")
+        XCTAssertTrue(goneForGood.waitForNonExistence(timeout: 5))
+
+        // The recovered word is back in the word bank.
+        app.terminate()
+        app.launch()
+        search("bring back")
+        XCTAssertTrue(searchResult("bring back").waitForExistence(timeout: 5))
+    }
+
     // MARK: - Resetting
 
     @MainActor
@@ -268,6 +312,34 @@ final class MainScreensUITests: XCTestCase {
         link.scrollIntoView(swipingOn: settingsForm)
         link.tap()
         XCTAssertTrue(app.navigationBars["Reset"].waitForExistence(timeout: 5))
+    }
+
+    private func deletedTile(_ text: String) -> XCUIElement {
+        app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    /// Opens a word from search and deletes it in the editor.
+    private func deleteFromEditor(_ text: String) {
+        search(text)
+        let result = searchResult(text)
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        XCTAssertTrue(app.textFields["wordTextField"].waitForExistence(timeout: 5))
+        let delete = app.buttons["deleteWordButton"]
+        let titleBar = app.navigationBars["Edit Word"]
+        XCTAssertTrue(titleBar.waitForExistence(timeout: 5))
+        var drags = 0
+        while !(delete.exists && delete.isHittable) && drags < 10 {
+            let start = titleBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 4))
+            let end = titleBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.2))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            drags += 1
+        }
+        delete.tap()
+        let confirm = app.buttons["confirmDelete"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
     }
 
     private func searchResult(_ text: String) -> XCUIElement {

@@ -159,6 +159,27 @@ struct WordBankView: View {
                 }
             }
             .navigationTitle("Word Bank")
+            // One alert for the whole list. Attached to a row, it often didn't appear (or
+            // closed at once) because the row's swipe was closing at the same time.
+            .alert(
+                Text("Delete “\(categoryPendingDeletion?.name ?? "")”?"),
+                isPresented: Binding(
+                    get: { categoryPendingDeletion != nil },
+                    set: { if !$0 { categoryPendingDeletion = nil } }
+                ),
+                presenting: categoryPendingDeletion
+            ) { category in
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    if selectedCategoryID == category.id {
+                        selectedCategoryID = nil
+                        preferredColumn = .sidebar
+                    }
+                    withAnimation { store.deleteCategory(category.id) }
+                }
+            } message: { category in
+                Text("This removes \(category.name) and its \(category.words.count.counted("word")). Built-in categories can be brought back from Settings › Reset.")
+            }
             .environment(\.editMode, editMode)
             // Hide the tab bar while editing so it doesn't cover the list.
             .toolbar(isEditing ? .hidden : .automatic, for: .tabBar)
@@ -297,32 +318,16 @@ struct WordBankView: View {
             }
         }
         .swipeActions(edge: .trailing) {
-            Button("Delete", systemImage: "trash", role: .destructive) {
+            // Red, but not `role: .destructive`: in a List that role slides the row away
+            // at once, as if it were already gone, before the question below is answered.
+            Button("Delete", systemImage: "trash") {
                 categoryPendingDeletion = category
             }
+            .tint(.red)
             Button("Edit", systemImage: "pencil") {
                 categoryEditor = .edit(category.id)
             }
             .tint(.blue)
-        }
-        // Attached to the row so on iPad and iPhone Duo it points at the category being deleted.
-        .confirmationDialog(
-            Text("Delete “\(category.name)”?"),
-            isPresented: Binding(
-                get: { categoryPendingDeletion?.id == category.id },
-                set: { if !$0 { categoryPendingDeletion = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Category", role: .destructive) {
-                if selectedCategoryID == category.id {
-                    selectedCategoryID = nil
-                    preferredColumn = .sidebar
-                }
-                store.deleteCategory(category.id)
-            }
-        } message: {
-            Text("This removes \(category.name) and its \(category.words.count.counted("word")). Built-in categories can be brought back from Settings › Reset.")
         }
     }
 
@@ -558,6 +563,11 @@ private struct WordGrid<MenuContent: View>: View {
         .modifier(WordTileMenu(isEnabled: selectedIDs == nil, word: word, growsToFitText: growsToFitText) {
             menu(word)
         })
+        // When a tile is removed (recovered, deleted), the glass fades out with it instead
+        // of the default morph into the tile beside it, which smeared into a blob and left
+        // the colored border behind as an empty outline.
+        .glassEffectTransition(.materialize)
+        .transition(.scale(scale: 0.85).combined(with: .opacity))
     }
 }
 
@@ -753,7 +763,7 @@ struct CategoryDetailView: View {
             Label("Move To", systemImage: "folder")
         }
         Button("Delete", systemImage: "trash", role: .destructive) {
-            store.deleteWord(word.id, from: category.id)
+            withAnimation(.snappy) { store.deleteWord(word.id, from: category.id) }
         }
     }
 
@@ -1065,7 +1075,7 @@ struct PhrasesDetailView: View {
                     }
                     FavoriteMenuButton(wordID: phrase.id)
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        store.deletePhrase(phrase.id)
+                        withAnimation(.snappy) { store.deletePhrase(phrase.id) }
                     }
                 }
             }
@@ -1241,7 +1251,7 @@ struct RecentlyAddedView: View {
                     FavoriteMenuButton(wordID: word.id)
                     // Like everywhere else, this moves it to Recently Deleted.
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        delete(word)
+                        withAnimation(.snappy) { delete(word) }
                     }
                 }
             }
@@ -1257,7 +1267,9 @@ struct RecentlyAddedView: View {
                         isPresented: $isConfirmingClear,
                         titleVisibility: .visible
                     ) {
-                        Button("Clear Recently Added") { store.clearRecentlyAdded() }
+                        Button("Clear Recently Added") {
+                            withAnimation(.snappy) { store.clearRecentlyAdded() }
+                        }
                     } message: {
                         Text("The words and phrases stay in your word bank.")
                     }
@@ -1300,6 +1312,9 @@ struct RecentlyDeletedView: View {
     @State private var pendingPermanentDelete: DeletedWord?
     /// The item whose Recover / Delete Now sheet is showing.
     @State private var chosenItem: DeletedWord?
+    /// What the sheet's button chose, done once the sheet has slid away so the tile then
+    /// animates out of the grid instead of vanishing under the closing sheet.
+    @State private var actionAfterSheet: (() -> Void)?
 
     var body: some View {
         let items = store.recentlyDeleted
@@ -1317,7 +1332,7 @@ struct RecentlyDeletedView: View {
                 } menu: { word in
                     if let item = items.first(where: { $0.id == word.id }) {
                         Button("Recover to \(item.placeName)", systemImage: "arrow.uturn.backward") {
-                            store.recoverDeleted([item.id])
+                            withAnimation(.snappy) { store.recoverDeleted([item.id]) }
                         }
                         Button("Delete Now", systemImage: "trash", role: .destructive) {
                             pendingPermanentDelete = item
@@ -1338,12 +1353,16 @@ struct RecentlyDeletedView: View {
         .navigationTitle("Recently Deleted")
         .navigationBarTitleDisplayMode(.inline)
         // Shows the tapped item's picture, so you can see what you're getting back.
-        .sheet(item: $chosenItem) { item in
+        .sheet(item: $chosenItem, onDismiss: {
+            guard let action = actionAfterSheet else { return }
+            actionAfterSheet = nil
+            withAnimation(.snappy) { action() }
+        }) { item in
             DeletedItemSheet(item: item) {
-                store.recoverDeleted([item.id])
+                actionAfterSheet = { store.recoverDeleted([item.id]) }
                 chosenItem = nil
             } deleteNow: {
-                store.deletePermanently([item.id])
+                actionAfterSheet = { store.deletePermanently([item.id]) }
                 chosenItem = nil
             }
         }
@@ -1351,7 +1370,7 @@ struct RecentlyDeletedView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Recover All", systemImage: "arrow.uturn.backward") {
-                        store.recoverDeleted(Set(items.map(\.id)))
+                        withAnimation(.snappy) { store.recoverDeleted(Set(items.map(\.id))) }
                     }
                     Button("Delete All", systemImage: "trash", role: .destructive) {
                         isConfirmingDeleteAll = true
@@ -1366,7 +1385,7 @@ struct RecentlyDeletedView: View {
                     titleVisibility: .visible
                 ) {
                     Button("Delete All", role: .destructive) {
-                        store.deletePermanently(Set(items.map(\.id)))
+                        withAnimation(.snappy) { store.deletePermanently(Set(items.map(\.id))) }
                     }
                 } message: {
                     Text("This can't be undone.")
@@ -1383,7 +1402,7 @@ struct RecentlyDeletedView: View {
         ) {
             Button("Delete Now", role: .destructive) {
                 if let item = pendingPermanentDelete {
-                    store.deletePermanently([item.id])
+                    withAnimation(.snappy) { store.deletePermanently([item.id]) }
                 }
                 pendingPermanentDelete = nil
             }
@@ -1433,11 +1452,13 @@ private struct DeletedItemSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("recoverDeletedItem")
                         Button(role: .destructive, action: deleteNow) {
                             Label("Delete Now", systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("deleteDeletedItemNow")
                     }
                     .controlSize(.large)
 

@@ -200,38 +200,16 @@ struct AACKeyboardView: View {
     /// words separated by thin dividers, with no button backgrounds. Tapping one inserts it
     /// (or finishes a partly typed word).
     private var suggestionBar: some View {
-        HStack(spacing: 0) {
-            if state.suggestions.isEmpty && state.isRankingSuggestions {
-                // Prediction Intelligence is still choosing: a brief shimmer in each slot.
-                ForEach(0..<3, id: \.self) { index in
-                    if index > 0 {
-                        Divider()
-                            .frame(height: 28)
-                    }
-                    SuggestionLoadingShimmer()
-                        .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Finding suggestions")
-            } else {
-                // Always three equal slots, like the system keyboard, so each word's tap area
-                // is its whole third of the bar, wherever the word sits and however many there are.
-                ForEach(0..<Self.suggestionSlots, id: \.self) { index in
-                    if index > 0 {
-                        Divider()
-                            .frame(height: 28)
-                    }
-                    if index < state.suggestions.count {
-                        suggestionButton(state.suggestions[index])
-                    } else {
-                        Color.clear
-                            .frame(maxWidth: .infinity, minHeight: Self.suggestionBarHeight)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-        }
-        .frame(height: Self.suggestionBarHeight)
+        SuggestionBar(
+            suggestions: state.suggestions,
+            isThinking: state.suggestions.isEmpty && state.isRankingSuggestions,
+            showsPictures: state.settings.showSymbols,
+            holdDuration: state.settings.holdDuration,
+            slotCount: Self.suggestionSlots,
+            height: Self.suggestionBarHeight,
+            gapBelow: spacing,
+            onPick: { word in guarded { actions.insertSuggestion(word) }() }
+        )
         // The outer slots reach the keyboard's edges, so a tap in the side margin still
         // picks the word, like the system keyboard's predictions.
         .padding(.horizontal, -spacing)
@@ -239,37 +217,6 @@ struct AACKeyboardView: View {
 
     /// How many places the suggestion bar has.
     private static let suggestionSlots = WordPredictor.suggestionCount
-
-    /// One predicted word, filling its whole slot of the bar.
-    private func suggestionButton(_ word: AACWord) -> some View {
-        Button(action: guarded { actions.insertSuggestion(word) }) {
-            // The emoji and word are centered together as one unit in the slot, sitting
-            // on the same text line with the same small gap in every slot.
-            HStack(spacing: 6) {
-                if state.settings.showSymbols, word.hasPicture {
-                    PictogramView(word: word, size: 34)
-                }
-                Text(word.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .font(.body)
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            // The whole slot, edge to edge and top to bottom, is the tap area.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(.rect)
-        }
-        // The same key style as the word tiles: the slot shades the moment a finger lands
-        // and every tap, however quick, flashes. The slot keeps its identity when the
-        // suggestions change (no `.id(word.id)`), so a tap that lands while Prediction
-        // Intelligence swaps the words isn't cancelled.
-        .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 10, fallback: KeyboardKeyButtonStyle(cornerRadius: 10))
-        .accessibilityLabel(word.text)
-        .accessibilityHint("Suggested word")
-        .accessibilityAddTraits(.isKeyboardKey)
-        .accessibilityShowsLargeContentViewer { Text(word.text) }
-    }
 
     // MARK: - Category bar
 
@@ -894,6 +841,246 @@ enum KeyboardSymbols {
     }
 }
 
+/// The QuickType-style suggestion bar, which works like the system keyboard's: the bar is
+/// split into equal thirds, and a touch anywhere in a third (on the word, beside it, in the
+/// margin at the screen's edge, or in the gap below the bar) picks that third's word. One touch
+/// handler covers the whole bar and works out the third from where the finger is, so no part
+/// of the bar can miss, whatever the words' sizes. The third shades while a finger is on it;
+/// lifting inside the bar picks the word, sliding off cancels.
+private struct SuggestionBar: View {
+    let suggestions: [AACWord]
+    /// Prediction Intelligence is still choosing: a brief shimmer in each slot.
+    let isThinking: Bool
+    let showsPictures: Bool
+    /// Customize › Touch › Hold to Select: how long a finger must stay before the word is picked.
+    let holdDuration: Double
+    let slotCount: Int
+    let height: CGFloat
+    /// The gap down to the category bar, which also counts as part of the bar.
+    let gapBelow: CGFloat
+    let onPick: (AACWord) -> Void
+
+    @Environment(\.keyFeedback) private var feedback
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    /// The third a finger is on, or nil.
+    @State private var pressedSlot: Int?
+    @State private var touchStart: Date?
+    /// Per third, bumped with every pick there, so the picked third grows and settles once.
+    @State private var flashes: [Int: Int] = [:]
+
+    var body: some View {
+        GeometryReader { proxy in
+            let slotWidth = proxy.size.width / CGFloat(slotCount)
+            HStack(spacing: 0) {
+                ForEach(0..<slotCount, id: \.self) { index in
+                    slot(index)
+                        .frame(width: slotWidth, height: height)
+                        .overlay(alignment: .leading) {
+                            if index > 0 {
+                                // A thin vertical line, like the system keyboard's. (A
+                                // `Divider` here, outside an HStack, would be horizontal.)
+                                Rectangle()
+                                    .fill(Color(.separator))
+                                    .frame(width: 1 / displayScale, height: 28)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                }
+            }
+            .frame(width: proxy.size.width, height: height)
+            // The whole bar, plus the gap below it, is one UIKit touch area (see
+            // `SuggestionTouchArea`), which gets touches the moment they land.
+            .overlay(alignment: .top) {
+                SuggestionTouchArea(
+                    began: { point in touchBegan(at: point, slotWidth: slotWidth) },
+                    moved: { point in touchMoved(to: point, slotWidth: slotWidth) },
+                    ended: { point in touchEnded(at: point, slotWidth: slotWidth) },
+                    cancelled: { point, isTap in
+                        // iOS can take over a touch for its own gestures. A quick tap that
+                        // barely moved still counts, like on the system keyboard.
+                        if isTap {
+                            touchEnded(at: point, slotWidth: slotWidth)
+                        } else {
+                            pressedSlot = nil
+                            touchStart = nil
+                        }
+                    }
+                )
+                .frame(width: proxy.size.width, height: height + gapBelow)
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(height: height)
+    }
+
+    @ViewBuilder
+    private func slot(_ index: Int) -> some View {
+        if isThinking {
+            SuggestionLoadingShimmer()
+                .accessibilityHidden(index > 0)
+                .accessibilityLabel("Finding suggestions")
+        } else if index < suggestions.count {
+            let word = suggestions[index]
+            let shade = (pressedSlot == index ? 1.0 : 0.0)
+            // The emoji and word are centered together as one unit in the slot, sitting
+            // on the same text line with the same small gap in every slot.
+            HStack(spacing: 6) {
+                if showsPictures, word.hasPicture {
+                    PictogramView(word: word, size: 34)
+                }
+                Text(word.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .font(.body)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                // The system keyboard's key shade while a finger is on this third.
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primary.opacity(0.14 * shade))
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 4)
+            }
+            .keyframeAnimator(initialValue: 0.0, trigger: flashes[index, default: 0]) { content, pulse in
+                content.scaleEffect(1 + (reduceMotion ? 0 : 0.06) * pulse)
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.06)
+                SpringKeyframe(0, duration: 0.26, spring: .smooth(duration: 0.26))
+            }
+            // VoiceOver, Switch Control, and Voice Control see each word as its own key.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(word.text)
+            .accessibilityHint("Suggested word")
+            .accessibilityAddTraits([.isButton, .isKeyboardKey])
+            .accessibilityAction { onPick(word) }
+            .accessibilityShowsLargeContentViewer { Text(word.text) }
+        } else {
+            Color.clear
+                .accessibilityHidden(true)
+        }
+    }
+
+    // One finger on the bar: the third it's on shades, and lifting inside the bar picks
+    // that third's word.
+
+    private func touchBegan(at point: CGPoint, slotWidth: CGFloat) {
+        touchStart = .now
+        let slot = slotIndex(at: point.x, slotWidth: slotWidth)
+        guard !isThinking, hasWord(slot) else { return }
+        feedback.play(.standard)
+        pressedSlot = slot
+    }
+
+    private func touchMoved(to point: CGPoint, slotWidth: CGFloat) {
+        let slot = slotIndex(at: point.x, slotWidth: slotWidth)
+        let newSlot = !isThinking && isInsideBar(point, slotWidth: slotWidth) && hasWord(slot) ? slot : nil
+        if newSlot != pressedSlot { pressedSlot = newSlot }
+    }
+
+    private func touchEnded(at point: CGPoint, slotWidth: CGFloat) {
+        defer {
+            pressedSlot = nil
+            touchStart = nil
+        }
+        guard !isThinking, isInsideBar(point, slotWidth: slotWidth) else { return }
+        let slot = slotIndex(at: point.x, slotWidth: slotWidth)
+        guard hasWord(slot) else { return }
+        // Hold to Select: the finger must have stayed long enough.
+        if holdDuration > 0, let start = touchStart, Date.now.timeIntervalSince(start) < holdDuration {
+            return
+        }
+        flashes[slot, default: 0] += 1
+        onPick(suggestions[slot])
+    }
+
+    private func slotIndex(at x: CGFloat, slotWidth: CGFloat) -> Int {
+        min(max(Int(x / max(slotWidth, 1)), 0), slotCount - 1)
+    }
+
+    private func hasWord(_ slot: Int) -> Bool {
+        slot < suggestions.count
+    }
+
+    /// Inside the bar (and the gap below it), with a little room above for a finger that
+    /// drifts up while lifting.
+    private func isInsideBar(_ point: CGPoint, slotWidth: CGFloat) -> Bool {
+        point.x >= 0 && point.x <= slotWidth * CGFloat(slotCount)
+            && point.y >= -12 && point.y <= height + gapBelow + 12
+    }
+}
+
+/// A plain UIKit view that reports one finger's touches on the suggestion bar. UIKit
+/// delivers touches to a view the moment they land, with none of the waiting SwiftUI's
+/// gestures do to decide between competing gestures, so every tap on the bar registers,
+/// like the system keyboard's predictions.
+private struct SuggestionTouchArea: UIViewRepresentable {
+    var began: (CGPoint) -> Void
+    var moved: (CGPoint) -> Void
+    var ended: (CGPoint) -> Void
+    /// The touch was taken over by iOS. `isTap` is true if it was short and barely moved.
+    var cancelled: (CGPoint, _ isTap: Bool) -> Void
+
+    func makeUIView(context: Context) -> TouchView {
+        let view = TouchView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = false
+        view.isExclusiveTouch = true
+        update(view)
+        return view
+    }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: TouchView) {
+        view.began = began
+        view.moved = moved
+        view.ended = ended
+        view.cancelled = cancelled
+    }
+
+    final class TouchView: UIView {
+        var began: (CGPoint) -> Void = { _ in }
+        var moved: (CGPoint) -> Void = { _ in }
+        var ended: (CGPoint) -> Void = { _ in }
+        var cancelled: (CGPoint, Bool) -> Void = { _, _ in }
+        private var startPoint: CGPoint?
+        private var startTime: TimeInterval = 0
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            let point = touch.location(in: self)
+            startPoint = point
+            startTime = touch.timestamp
+            began(point)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            moved(touch.location(in: self))
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            startPoint = nil
+            ended(touch.location(in: self))
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            let point = touch.location(in: self)
+            let distance = startPoint.map { hypot(point.x - $0.x, point.y - $0.y) } ?? .infinity
+            let isTap = distance < 12 && touch.timestamp - startTime < 0.6
+            startPoint = nil
+            cancelled(point, isTap)
+        }
+    }
+}
+
 /// A rounded placeholder in Apple Intelligence colors, with a light sweeping across it,
 /// shown in a suggestion slot while Prediction Intelligence picks the next words.
 private struct SuggestionLoadingShimmer: View {
@@ -945,3 +1132,12 @@ private struct SuggestionLoadingShimmer: View {
         .background(Color(.systemGray6))
 }
 
+
+#Preview("Choosing Suggestions") {
+    let state = KeyboardState(bank: .standard, settings: KeyboardSettings())
+    state.suggestions = []
+    state.isRankingSuggestions = true
+    return AACKeyboardView(state: state, actions: .preview)
+        .frame(height: 320)
+        .background(Color(.systemGray6))
+}
