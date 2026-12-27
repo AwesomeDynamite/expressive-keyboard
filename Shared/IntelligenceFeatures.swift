@@ -1,11 +1,11 @@
 //
 //  IntelligenceFeatures.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  The On-Device AI features, all run by Apple's on-device model (on devices that
 //  support Apple Intelligence). Nothing is sent anywhere.
 //
-//  - Phrase Intelligence (keyboard, part of Prediction Intelligence): reads the whole
+//  - Prediction Intelligence on the keyboard's Intelligence page: reads the whole
 //    sentence so far and predicts what the person will say next ("I want" → "to go home",
 //    "something to eat").
 //  - Sentence Intelligence (keyboard): fixes the sentence the person wrote, working out what

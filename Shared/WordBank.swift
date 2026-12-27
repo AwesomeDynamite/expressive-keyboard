@@ -1,6 +1,6 @@
 //
 //  WordBank.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  The data model for the word bank: categories that each hold a list of words.
 //

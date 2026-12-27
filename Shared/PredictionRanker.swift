@@ -1,6 +1,6 @@
 //
 //  PredictionRanker.swift
-//  Shared between the AAC-Keyboard app (for the Customize toggle) and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app (for the Customize toggle) and the ExpressiveKeyboard extension.
 //
 //  Optional: with Apple Intelligence turned on, the on-device language
 //  model picks the most fitting next words from the predictor's candidates, so suggestions

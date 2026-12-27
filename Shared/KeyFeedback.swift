@@ -1,6 +1,6 @@
 //
 //  KeyFeedback.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  The click and haptic tap played when a key goes down, like the system keyboard.
 //  The keyboard extension supplies the real feedback; the app's preview uses the no-op default.

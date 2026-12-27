@@ -1,6 +1,6 @@
 //
 //  PredictionGrammar.swift
-//  Shared between the AAC-Keyboard app (for previews) and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app (for previews) and the ExpressiveKeyboard extension.
 //
 //  English grammar for word predictions, so suggestions make correct sentences:
 //  "he wants" but "I want", "I am" but "they are", an action after "to" or "can",

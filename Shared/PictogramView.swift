@@ -1,6 +1,6 @@
 //
 //  PictogramView.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  Shows a word's ARASAAC pictogram, or its emoji when it doesn't have one
 //  (for example a custom word the person added).
@@ -138,7 +138,7 @@ nonisolated extension AACWord {
     }
 }
 
-/// ARASAAC pictures for the keyboard's Phrase Intelligence tiles that aren't bundled with the
+/// ARASAAC pictures for the keyboard's Prediction Intelligence tiles that aren't bundled with the
 /// app. They're downloaded from ARASAAC only while those tiles are on screen, kept in memory,
 /// and never saved, so they're gone when the keyboard closes.
 nonisolated enum QuickPictures {

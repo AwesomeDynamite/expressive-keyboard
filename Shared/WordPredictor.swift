@@ -1,6 +1,6 @@
 //
 //  WordPredictor.swift
-//  Shared between the AAC-Keyboard app (for previews) and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app (for previews) and the ExpressiveKeyboard extension.
 //
 //  QuickType-style suggestions for an AAC keyboard. People tap whole words rather than
 //  letters, so the main job is predicting the *next* word. The predictor blends several

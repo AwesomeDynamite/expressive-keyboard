@@ -1,6 +1,6 @@
 //
 //  AppleIntelligenceText.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  Text in the Apple Intelligence style: Apple's orange, pink, purple, and blue slowly
 //  shimmering across the letters. Used for Apple Intelligence feature names in Settings

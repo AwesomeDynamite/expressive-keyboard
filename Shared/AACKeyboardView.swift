@@ -1,6 +1,6 @@
 //
 //  AACKeyboardView.swift
-//  Shared between the AAC-Keyboard app (for previews) and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app (for previews) and the ExpressiveKeyboard extension.
 //
 //  The keyboard UI: a category bar, a grid of word tiles, and a row of utility keys.
 //
@@ -38,7 +38,7 @@ final class KeyboardState {
     var intelligentSuggestions: [IntelligentSuggestion] = []
     /// Whether Sentence Intelligence is still writing sentences (thinking bubbles show).
     var isThinkingSentences = false
-    /// Whether Phrase Intelligence is still predicting what comes next (a glowing panel shows).
+    /// Whether Prediction Intelligence is still predicting what comes next (a glowing panel shows).
     var isThinkingPhrases = false
     /// The category whose words are showing. Kept here rather than in the view so it
     /// survives the view being rebuilt (e.g. the Settings preview inside a Form).
@@ -71,7 +71,7 @@ final class KeyboardState {
     /// so changing it doesn't redraw the keyboard.
     @ObservationIgnored var lastAcceptedPress = Date.distantPast
 
-    /// Shows ARASAAC's picture on Phrase Intelligence tiles that don't have a bundled one.
+    /// Shows ARASAAC's picture on Prediction Intelligence tiles that don't have a bundled one.
     /// The pictures are downloaded (with Full Access) and kept in memory only; a tile keeps its
     /// emoji if there's no connection.
     func loadQuickPictures() async {
@@ -484,7 +484,7 @@ struct AACKeyboardView: View {
         }
     }
 
-    /// The Apple Intelligence page: Phrase Intelligence (what will likely come next, read
+    /// The Apple Intelligence page: Prediction Intelligence (what will likely come next, read
     /// from the whole sentence, with pictures), then Sentence Intelligence (the sentence as
     /// written, fixed). Empty sections say
     /// "Nothing to identify"; while Apple Intelligence works, thinking bubbles show.
@@ -508,10 +508,10 @@ struct AACKeyboardView: View {
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
-                    // Phrase Intelligence is part of Prediction Intelligence: with that turned
+                    // Prediction Intelligence's section (what comes next): with it turned
                     // off in Settings › On-Device AI, the section isn't shown at all.
                     if state.settings.useAppleIntelligence {
-                        intelligenceHeader("Phrase Intelligence")
+                        intelligenceHeader("Prediction Intelligence")
                         if state.isRankingSuggestions || state.isThinkingPhrases {
                             // Apple Intelligence is choosing: one glowing panel where the words will go.
                             IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
@@ -666,7 +666,7 @@ struct AACKeyboardView: View {
     /// Room around a grid of keys so a pressed key can grow without being cut off.
     private static let gridInset: CGFloat = 2
 
-    /// A word or Phrase Intelligence key whose touch area covers the gaps around it and,
+    /// A word or Prediction Intelligence key whose touch area covers the gaps around it and,
     /// in the outer columns, the margin out to the keyboard's edge.
     private func wordKey(_ word: AACWord, column: Int, of columns: Int) -> some View {
         let outset = KeyHitArea.grid(column: column, of: columns, gap: spacing, edgeMargin: spacing + Self.gridInset)

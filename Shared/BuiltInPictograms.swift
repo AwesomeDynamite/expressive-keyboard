@@ -1,6 +1,6 @@
 //
 //  BuiltInPictograms.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  The built-in word bank and which ARASAAC pictogram goes with each built-in word and phrase.
 //  Both come from BuiltInWordBank.json, and the images are bundled in Pictograms.xcassets,
@@ -133,7 +133,7 @@ nonisolated enum BuiltInPictograms {
         bestMatch(for: text) { keywordIDs[$0] }
     }
 
-    /// The best ARASAAC pictogram for a Phrase Intelligence tile, bundled or not: at each step
+    /// The best ARASAAC pictogram for a Prediction Intelligence tile, bundled or not: at each step
     /// a bundled picture wins, then ARASAAC's. So "watch a movie" gets ARASAAC's movie (found
     /// first, as the last word) rather than the bundled picture for "watch".
     static func phraseID(for text: String) -> Int? {

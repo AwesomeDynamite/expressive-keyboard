@@ -1,6 +1,6 @@
 //
 //  Compatibility.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  Small wrappers around the Liquid Glass APIs (iOS 26 and later) the app uses everywhere,
 //  so call sites stay short and consistent.

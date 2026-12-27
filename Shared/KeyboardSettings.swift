@@ -1,6 +1,6 @@
 //
 //  KeyboardSettings.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 
 import SwiftUI

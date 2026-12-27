@@ -25,17 +25,17 @@ An AAC (augmentative and alternative communication) app and custom keyboard for 
 
 | Folder | What's in it |
 | --- | --- |
-| `AAC-Keyboard/` | The app: Word Bank, Customize, Settings, setup guide, and pictogram search |
-| `AACKeyboard/` | The keyboard extension |
+| `Expressive-Keyboard/` | The app: Word Bank, Customize, Settings, setup guide, and pictogram search |
+| `ExpressiveKeyboard/` | The keyboard extension |
 | `Shared/` | Code and data used by both: the word bank, keyboard view, word tiles, predictions, settings, and bundled pictograms |
-| `AAC-KeyboardTests/` | Unit tests (Swift Testing) |
-| `AAC-KeyboardUITests/` | UI tests (XCUIAutomation) |
+| `Expressive-KeyboardTests/` | Unit tests (Swift Testing) |
+| `Expressive-KeyboardUITests/` | UI tests (XCUIAutomation) |
 
 ## Building
 
-1. Open `AAC-Keyboard.xcodeproj` in Xcode.
-2. For both the **AAC-Keyboard** and **AACKeyboard** targets, choose your team under **Signing & Capabilities**. If you change the bundle identifiers, also update the App Group (used to share the word bank between the app and the keyboard) in both targets and in `Shared/SharedStorage.swift`.
-3. Choose the **AAC-Keyboard** scheme and run it on a simulator or device.
+1. Open `Expressive-Keyboard.xcodeproj` in Xcode.
+2. For both the **Expressive-Keyboard** and **ExpressiveKeyboard** targets, choose your team under **Signing & Capabilities**. If you change the bundle identifiers, also update the App Group (used to share the word bank between the app and the keyboard) in both targets and in `Shared/SharedStorage.swift`.
+3. Choose the **Expressive-Keyboard** scheme and run it on a simulator or device.
 4. Follow the setup guide in the app to add the keyboard in **Settings › General › Keyboard › Keyboards**. Turn on **Allow Full Access** for speech and haptics.
 
 ## Privacy

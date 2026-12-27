@@ -1,6 +1,6 @@
 //
 //  SharedStorage.swift
-//  Shared between the AAC-Keyboard app and the AACKeyboard extension.
+//  Shared between the Expressive-Keyboard app and the ExpressiveKeyboard extension.
 //
 //  The app writes the word bank and settings into the App Group container;
 //  the keyboard reads them. (Keyboards may always read the shared container,
@@ -10,7 +10,7 @@
 import Foundation
 
 nonisolated enum SharedStorage {
-    static let appGroupID = "group.Alexander-Bindas.AAC-Keyboard"
+    static let appGroupID = "group.Alexander-Bindas.Expressive-Keyboard"
 
     private static let settingsKey = "keyboardSettings"
     private static let wordBankFileName = "WordBank.json"
