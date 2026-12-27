@@ -144,6 +144,10 @@ struct SettingsView: View {
                         // Attribution required by the ARASAAC license (CC BY-NC-SA 4.0).
                         ARASAACLogo()
                         Text("Pictographic symbols are the property of the Government of Aragón and were created by Sergio Palao for [ARASAAC](https://arasaac.org), which distributes them under the [Creative Commons BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/4.0/) license.")
+                        // The app's maker, at the very bottom of Settings.
+                        Text("Created by Alexander Bindas")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 12)
                     }
                     .padding(.top, 8)
                 }
