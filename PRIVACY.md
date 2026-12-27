@@ -2,7 +2,7 @@
 
 _Last updated: December 25, 2026_
 
-Expressive Keyboard is made by one person, Alexander Bindas, not a company or team. "I" and "me" in this policy mean the developer.
+Expressive Keyboard is made by one person, Alexander Bindas, not a company or team. "I" and "me" in this policy means me.
 
 Expressive Keyboard is built so that what you say stays with you. The app and the keyboard don't collect, store, or share your personal information, and they contain no analytics, advertising, or tracking.
 
