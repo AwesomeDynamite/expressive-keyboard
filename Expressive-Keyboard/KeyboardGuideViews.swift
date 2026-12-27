@@ -369,24 +369,22 @@ struct AppNavigationGuide: View {
         }
     }
 
-    /// The iPhone Duo: the tabs run down the side of the screen, and open, the categories
+    /// The iPhone Duo: folded, like an iPhone; open, the categories
     /// stay beside their words.
     @ViewBuilder
     private var duoRows: some View {
         // Reading the size class redraws this when the Duo is folded or unfolded.
         let isOpen = horizontalSizeClass != nil && isOpenDuo
-        let duoSymbol = KeyboardGuidePlatform.iPhoneDuo.symbolName(isUnfolded: isOpen)
         if isOpen {
             FeatureRow(symbol: "rectangle.split.2x1.fill", title: "Side by side", text: "Your Favorites, Phrases, and categories are on the left, and the words of the one you pick are on the right.")
             FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of the list on the left to find any word. If it's not there, add it right from the search.")
             FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit above the list to delete or reorder categories, and to select words. While editing, the words jiggle: drag one to move it.")
         } else {
-            FeatureRow(symbol: "square.grid.2x2.fill", title: "Word Bank", text: "The first tab. Your Favorites, Phrases, and categories. Tap a category to see its words.")
+            FeatureRow(symbol: "square.grid.2x2.fill", title: "Word Bank", text: "Your Favorites, Phrases, and categories. Tap a category to see its words.")
             FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of Word Bank to find any word. If it's not there, add it right from the search.")
             FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit to delete or reorder categories. In a category, tap Edit to select words. While editing, the words jiggle: drag one to move it.")
         }
         FeatureRow(symbol: "folder.badge.plus", title: "New categories", text: "Tap the folder button next to Edit to make a category.")
-        FeatureRow(symbol: duoSymbol, title: "The tabs", text: "Word Bank, Customize, and Settings are in the tabs along the side of the screen. Customize has button size, pictures, colors, sounds, and the voice; Settings has On-Device AI, backups, help, and this guide.")
         FeatureRow(symbol: "clock.fill", title: "Recently Added and Deleted", text: "These appear in the Word Bank list when there's something in them. Recover deleted words from Recently Deleted.")
         if !isOpen {
             FeatureRow(symbol: KeyboardGuidePlatform.iPhoneDuo.symbolName(isUnfolded: true), title: "Open it up", text: "Unfold your iPhone Duo to see your categories and their words side by side.")
