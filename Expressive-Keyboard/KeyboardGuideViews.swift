@@ -53,6 +53,27 @@ enum KeyboardGuidePlatform {
         case .iPad: "iPad"
         }
     }
+
+    /// The SF Symbol of this device: an iPhone or iPad with or without a Home button, or the
+    /// iPhone Duo open or closed (`isUnfolded`). The Duo symbols are new in iOS 27.2; before
+    /// that it shows the plain iPhone.
+    func symbolName(isUnfolded: Bool) -> String {
+        switch self {
+        case .iPhone:
+            return "iphone"
+        case .iPhoneWithHomeButton:
+            return "iphone.homebutton"
+        case .iPhoneDuo:
+            let duo = isUnfolded ? "iphone.duo.open.portrait" : "iphone.duo"
+            return UIImage(systemName: duo) != nil ? duo : "iphone"
+        case .iPad:
+            // No home indicator at the bottom of the screen means a Home button.
+            let window = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                .first
+            return window?.safeAreaInsets.bottom == 0 ? "ipad.homebutton" : "ipad"
+        }
+    }
 }
 
 /// One numbered part of the keyboard, shown on the diagram and explained below it.
@@ -317,9 +338,21 @@ struct AppNavigationGuide: View {
         horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// Whether this is the iPhone Duo open on its big inner screen (600 pt or more on its short
+    /// side, like the keyboard checks; the outer screen is 466 pt). Folding or unfolding
+    /// changes the size class, which redraws this page with the other text.
+    private var isOpenDuo: Bool {
+        let screen = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.screen }
+            .first
+        return screen.map { min($0.bounds.width, $0.bounds.height) >= 600 } ?? false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if usesSidebar {
+            if KeyboardGuidePlatform.current == .iPhoneDuo {
+                duoRows
+            } else if usesSidebar {
                 FeatureRow(symbol: "sidebar.left", title: "The sidebar", text: "Everything is in the sidebar on the left: Customize and Settings at the top, then Favorites, Phrases, and your categories. Tap one to open it on the right.")
                 FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of the sidebar to find any word. If it's not there, add it right from the search.")
                 FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit at the top of the sidebar to delete or reorder categories, and to select words. While editing, the words jiggle: drag one to move it.")
@@ -333,6 +366,30 @@ struct AppNavigationGuide: View {
                 FeatureRow(symbol: "gearshape.fill", title: "Settings", text: "The third tab. On-Device AI, backing up and sharing your words, help, and this guide.")
             }
             FeatureRow(symbol: "hand.tap.fill", title: "Touch and hold", text: "Touch and hold a word for more, like Add to Favorites, Edit, or Move To.")
+        }
+    }
+
+    /// The iPhone Duo: the tabs run down the side of the screen, and open, the categories
+    /// stay beside their words.
+    @ViewBuilder
+    private var duoRows: some View {
+        // Reading the size class redraws this when the Duo is folded or unfolded.
+        let isOpen = horizontalSizeClass != nil && isOpenDuo
+        let duoSymbol = KeyboardGuidePlatform.iPhoneDuo.symbolName(isUnfolded: isOpen)
+        if isOpen {
+            FeatureRow(symbol: "rectangle.split.2x1.fill", title: "Side by side", text: "Your Favorites, Phrases, and categories are on the left, and the words of the one you pick are on the right.")
+            FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of the list on the left to find any word. If it's not there, add it right from the search.")
+            FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit above the list to delete or reorder categories, and to select words. While editing, the words jiggle: drag one to move it.")
+        } else {
+            FeatureRow(symbol: "square.grid.2x2.fill", title: "Word Bank", text: "The first tab. Your Favorites, Phrases, and categories. Tap a category to see its words.")
+            FeatureRow(symbol: "magnifyingglass", title: "Search", text: "Use the search field at the top of Word Bank to find any word. If it's not there, add it right from the search.")
+            FeatureRow(symbol: "pencil.circle.fill", title: "Edit", text: "Tap Edit to delete or reorder categories. In a category, tap Edit to select words. While editing, the words jiggle: drag one to move it.")
+        }
+        FeatureRow(symbol: "folder.badge.plus", title: "New categories", text: "Tap the folder button next to Edit to make a category.")
+        FeatureRow(symbol: duoSymbol, title: "The tabs", text: "Word Bank, Customize, and Settings are in the tabs along the side of the screen. Customize has button size, pictures, colors, sounds, and the voice; Settings has On-Device AI, backups, help, and this guide.")
+        FeatureRow(symbol: "clock.fill", title: "Recently Added and Deleted", text: "These appear in the Word Bank list when there's something in them. Recover deleted words from Recently Deleted.")
+        if !isOpen {
+            FeatureRow(symbol: KeyboardGuidePlatform.iPhoneDuo.symbolName(isUnfolded: true), title: "Open it up", text: "Unfold your iPhone Duo to see your categories and their words side by side.")
         }
     }
 }

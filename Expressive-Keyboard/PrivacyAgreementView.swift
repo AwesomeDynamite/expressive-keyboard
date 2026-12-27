@@ -14,6 +14,9 @@ struct PrivacyAgreementView: View {
 
     /// The hand symbol's size, growing with the person's text size.
     @ScaledMetric(relativeTo: .largeTitle) private var headerSymbolSize: CGFloat = 56
+    /// Whether the iPhone Duo is open right now, so "Stays on your device" shows it open
+    /// or closed. Updates as it's folded or unfolded.
+    @State private var isUnfolded = false
 
     var body: some View {
         // The Agree button sits below the scrolling summary rather than over it, like the
@@ -40,7 +43,7 @@ struct PrivacyAgreementView: View {
 
                         VStack(alignment: .leading, spacing: 20) {
                             FeatureRow(
-                                symbol: "iphone",
+                                symbol: KeyboardGuidePlatform.current.symbolName(isUnfolded: isUnfolded),
                                 title: "Stays on your device",
                                 text: "Your words, pictures, photos, and settings are saved only on this device."
                             )
@@ -78,6 +81,11 @@ struct PrivacyAgreementView: View {
                 .background(Color(.systemBackground))
         }
         .interactiveDismissDisabled()
+        // Open, the iPhone Duo shows the big inner screen (600 pt or more on its short side,
+        // like the keyboard checks; the outer one is 466 pt), or the fold runs through it.
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.crossesDisplayDivision || min(proxy.size.width, proxy.size.height) >= 600
+        } action: { isUnfolded = $0 }
     }
 
     private var agreeButton: some View {
