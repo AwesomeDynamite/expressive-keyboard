@@ -248,6 +248,24 @@ final class MainScreensUITests: XCTestCase {
     }
 
     @MainActor
+    func testResetEverythingStartsOverLikeANewInstall() throws {
+        app.launch()
+        openResetPage()
+        let reset = app.buttons["reset-everything"]
+        reset.scrollIntoView(swipingOn: visibleList)
+        reset.tap()
+        let confirm = app.buttons["confirmReset"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+
+        // The privacy agreement and then the setup guide come back, like on first launch.
+        let agree = app.buttons["privacyAgree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 5), "Reset Everything should show the privacy agreement again")
+        agree.tap()
+        XCTAssertTrue(app.buttons["onboardingContinue"].waitForExistence(timeout: 5), "The setup guide should follow")
+    }
+
+    @MainActor
     func testResettingSettingsRestoresDefaults() throws {
         app.launch()
 

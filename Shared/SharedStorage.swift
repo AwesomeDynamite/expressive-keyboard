@@ -48,6 +48,11 @@ nonisolated enum SharedStorage {
         FileManager.default.fileExists(atPath: pictogramURL(for: id).path())
     }
 
+    /// Deletes every saved pictogram and photo (Reset Everything).
+    static func deleteSavedPictograms() {
+        try? FileManager.default.removeItem(at: pictogramsDirectory)
+    }
+
     static func savePictogram(_ pngData: Data, id: Int) throws {
         try pngData.write(to: pictogramURL(for: id), options: .atomic)
     }

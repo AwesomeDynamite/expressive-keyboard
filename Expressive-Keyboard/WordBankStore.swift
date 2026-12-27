@@ -158,13 +158,28 @@ final class WordBankStore {
         SharedStorage.requestSentenceIntelligenceReset()
     }
 
-    /// Restores the app to how it was on first launch: word bank, settings, and learned predictions.
+    /// Bumped by Reset Everything, so the app's screens start over (first tab, nothing open).
+    private(set) var resetCount = 0
+
+    /// Restores the app to how it was when first installed: word bank, settings, learned
+    /// predictions and On-Device AI memories, saved pictures and photos, recent searches, and
+    /// the privacy agreement and setup guide, which show again right away.
     func resetEverything() {
         resetWordBank()
         resetSettings()
         resetPredictions()
+        resetPredictionIntelligence()
+        resetSentenceIntelligence()
         recentlyDeleted = []
         recentlyAddedDates = []
+        // Pictures chosen from search, downloaded words' pictures, and own photos. Nothing
+        // uses them anymore: the word bank and Recently Deleted were just reset.
+        SharedStorage.deleteSavedPictograms()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "recentPictogramSearches")
+        defaults.removeObject(forKey: "hasAgreedToPrivacyPolicy")
+        defaults.removeObject(forKey: "hasCompletedOnboarding")
+        resetCount += 1
     }
 
     // MARK: - Categories

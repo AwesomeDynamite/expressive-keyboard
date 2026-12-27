@@ -24,6 +24,8 @@ struct ContentView: View {
 
     var body: some View {
         tabs
+        // Reset Everything starts the screens over too, like a new install.
+        .id(store.resetCount)
         .environment(\.hasFoldingDisplay, hasFoldingDisplay)
         // "Added to Favorites", "Moved to Recently Deleted", and the like.
         .modifier(ToastOverlay())

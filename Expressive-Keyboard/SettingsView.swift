@@ -596,7 +596,7 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .sentenceIntelligence:
             "Sentence Intelligence will forget the sentences it learned your way of writing from. Your learned words are kept. This takes effect the next time the keyboard opens."
         case .everything:
-            "Your custom categories, words, phrases, settings, and learned predictions will all be removed."
+            "Your custom categories, words, phrases, pictures, photos, settings, and learned predictions will all be removed, and the app will start over like it was just installed."
         }
     }
 }

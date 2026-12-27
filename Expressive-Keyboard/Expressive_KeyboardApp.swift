@@ -19,9 +19,8 @@ struct Expressive_KeyboardApp: App {
         // Launch options for the UI tests: start from a fresh install, and optionally skip
         // the first-launch setup guide.
         if arguments.contains("-resetForUITests") {
+            // Also brings back the privacy agreement and setup guide.
             store.resetEverything()
-            UserDefaults.standard.removeObject(forKey: "hasCompletedOnboarding")
-            UserDefaults.standard.removeObject(forKey: "hasAgreedToPrivacyPolicy")
         }
         if arguments.contains("-skipOnboarding") {
             UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
