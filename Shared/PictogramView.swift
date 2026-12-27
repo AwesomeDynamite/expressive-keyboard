@@ -142,8 +142,13 @@ nonisolated extension AACWord {
 /// app. They're downloaded from ARASAAC only while those tiles are on screen, kept in memory,
 /// and never saved, so they're gone when the keyboard closes.
 nonisolated enum QuickPictures {
-    /// No disk cache, cookies, or stored data.
-    private static let session = URLSession(configuration: .ephemeral)
+    /// No disk cache, cookies, or stored data. Gives up quickly on a bad connection, since
+    /// the words wait for their pictures (they show an emoji instead).
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 4
+        return URLSession(configuration: configuration)
+    }()
 
     /// Makes pictogram `id` available to show; returns whether it is.
     static func load(_ id: Int) async -> Bool {
@@ -156,5 +161,29 @@ nonisolated enum QuickPictures {
         let small = await image.byPreparingThumbnail(ofSize: CGSize(width: 150, height: 150)) ?? image
         Pictograms.keepTemporarily(small, for: id)
         return true
+    }
+
+    /// ARASAAC's best pictogram for `term` from its online search, skipping ones flagged
+    /// sexual or violent (like the bundled keyword list). Only the search word is sent.
+    static func searchID(for term: String) async -> Int? {
+        // A slash would be read as another path component.
+        let term = term.replacing("/", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty,
+              let url = URL(string: "https://api.arasaac.org/v1/pictograms/en/search")?.appending(path: term),
+              let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let results = try? JSONDecoder().decode([SearchResult].self, from: data) else { return nil }
+        return results.first { $0.sex != true && $0.violence != true }?.id
+    }
+
+    private struct SearchResult: Decodable {
+        let id: Int
+        let sex: Bool?
+        let violence: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case id = "_id"
+            case sex, violence
+        }
     }
 }

@@ -71,40 +71,6 @@ final class KeyboardState {
     /// so changing it doesn't redraw the keyboard.
     @ObservationIgnored var lastAcceptedPress = Date.distantPast
 
-    /// Shows ARASAAC's picture on Prediction Intelligence tiles that don't have a bundled one.
-    /// The pictures are downloaded (with Full Access) and kept in memory only; a tile keeps its
-    /// emoji if there's no connection.
-    func loadQuickPictures() async {
-        guard hasFullAccess else { return }
-        let missing = intelligentWords.compactMap { word -> (UUID, Int)? in
-            // Only tiles whose picture was picked automatically: none yet, or a bundled one
-            // that ARASAAC has a better match for. A word's own chosen picture stays.
-            let isAutomatic = word.pictogramID == nil
-                ? word.resolvedPictogramID == nil
-                : word.pictogramID == BuiltInPictograms.suggestionID(for: word.text)
-            guard isAutomatic, let id = BuiltInPictograms.phraseID(for: word.text),
-                  id != word.resolvedPictogramID else { return nil }
-            return (word.id, id)
-        }
-        guard !missing.isEmpty else { return }
-        var found: [UUID: Int] = [:]
-        await withTaskGroup(of: (UUID, Int, Bool).self) { group in
-            for (wordID, id) in missing {
-                group.addTask { (wordID, id, await QuickPictures.load(id)) }
-            }
-            for await (wordID, id, loaded) in group where loaded {
-                found[wordID] = id
-            }
-        }
-        guard !Task.isCancelled, !found.isEmpty else { return }
-        intelligentWords = intelligentWords.map { word in
-            guard let id = found[word.id] else { return word }
-            var pictured = word
-            pictured.pictogramID = id
-            return pictured
-        }
-    }
-
     init(bank: WordBank, settings: KeyboardSettings, hasFullAccess: Bool = true) {
         self.bank = bank
         self.settings = settings
@@ -534,10 +500,6 @@ struct AACKeyboardView: View {
                                     }
                                 }
                                 .padding(Self.gridInset)
-                            }
-                            // Pictures that aren't bundled come from ARASAAC while this page is open.
-                            .task(id: state.intelligentWords.map(\.id)) {
-                                await state.loadQuickPictures()
                             }
                         }
                     }

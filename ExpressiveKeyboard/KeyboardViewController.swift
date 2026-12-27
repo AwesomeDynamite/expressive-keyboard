@@ -47,6 +47,14 @@ class KeyboardViewController: UIInputViewController {
     private var sentenceTask: Task<Void, Never>?
     /// Prediction Intelligence's pending prediction of what comes next.
     private var phraseTask: Task<Void, Never>?
+    /// Finds Prediction Intelligence words' pictures before they're shown.
+    private let pictures = PredictionPictures()
+    /// Pictures being found for the suggestion bar and the Intelligence page.
+    private var barPictureTask: Task<Void, Never>?
+    private var pagePictureTask: Task<Void, Never>?
+    /// Whether Prediction Intelligence is predicting what comes next (it finds the pictures
+    /// for its own list, so the page's words aren't looked up separately meanwhile).
+    private var isPredictingPhrases = false
     /// The last Sentence Intelligence sentence inserted (with its trailing space), so
     /// choosing another one right after replaces it completely.
     private var lastInsertedSentence: String?
@@ -96,6 +104,9 @@ class KeyboardViewController: UIInputViewController {
             // Prediction Intelligence predicts what comes next only while its page is open, so opening it starts.
             if state.isShowingIntelligence, phraseTask == nil {
                 updateSuggestions()
+            } else if state.isShowingIntelligence, !state.isThinkingPhrases {
+                // Words set while the page was closed get their pictures now.
+                showIntelligentWords(state.intelligentWords)
             }
         }
 
@@ -440,6 +451,7 @@ class KeyboardViewController: UIInputViewController {
     private func refreshSuggestions() async {
         guard state.settings.showPredictions else {
             rankTask?.cancel()
+            barPictureTask?.cancel()
             state.isRankingSuggestions = false
             state.suggestions = []
             return
@@ -469,8 +481,66 @@ class KeyboardViewController: UIInputViewController {
         // With Prediction Intelligence, the words appear once, already in Apple
         // Intelligence's order, instead of showing the standard order and then reshuffling.
         if !rerankWithAppleIntelligence(context: context, standard: standard, candidates: candidates) {
-            setIfChanged(\.suggestions, standard)
+            showSuggestions(standard)
         }
+    }
+
+    // MARK: - Prediction pictures
+
+    /// Shows words in the suggestion bar once each has its picture (see `PredictionPictures`).
+    /// While pictures are still being found, the bar keeps its loading shimmer instead of
+    /// showing a speech bubble that then changes.
+    private func showSuggestions(_ words: [AACWord]) {
+        barPictureTask?.cancel()
+        updatePictureOptions()
+        guard state.settings.showSymbols, pictures.needsLookup(words) else {
+            setIfChanged(\.isRankingSuggestions, false)
+            setIfChanged(\.suggestions, pictures.withKnownPictures(words))
+            return
+        }
+        setIfChanged(\.suggestions, [])
+        setIfChanged(\.isRankingSuggestions, true)
+        let sentence = currentSentence
+        barPictureTask = Task { [weak self] in
+            guard let self else { return }
+            let pictured = await pictures.withPictures(words, after: sentence)
+            guard !Task.isCancelled else { return }
+            state.isRankingSuggestions = false
+            state.suggestions = pictured
+        }
+    }
+
+    /// Shows words on the Intelligence page once each has its picture. Pictures are only
+    /// looked up while the page is open; opening it looks them up (see `onPageChange`).
+    private func showIntelligentWords(_ words: [AACWord]) {
+        pagePictureTask?.cancel()
+        updatePictureOptions()
+        guard state.isShowingIntelligence, state.settings.showSymbols, pictures.needsLookup(words) else {
+            setIfChanged(\.intelligentWords, pictures.withKnownPictures(words))
+            return
+        }
+        // The page's glowing Generating panel shows until the pictures are found.
+        state.isThinkingPhrases = true
+        let sentence = currentSentence
+        pagePictureTask = Task { [weak self] in
+            guard let self else { return }
+            let pictured = await pictures.withPictures(words, after: sentence)
+            guard !Task.isCancelled else { return }
+            state.intelligentWords = pictured
+            state.isThinkingPhrases = false
+        }
+    }
+
+    /// The sentence being typed, so On-Device AI pictures each word in its meaning there.
+    private var currentSentence: String {
+        WordPredictor.currentSentence(in: textDocumentProxy.documentContextBeforeInput ?? "")
+    }
+
+    /// Pictures download only with Full Access; On-Device AI helps only while Prediction
+    /// Intelligence is on.
+    private func updatePictureOptions() {
+        pictures.canDownload = hasFullAccess
+        pictures.usesOnDeviceAI = state.settings.useAppleIntelligence && PredictionRanker.isSupported
     }
 
     /// Changes a keyboard state value only if it's different, so the keyboard doesn't redraw
@@ -504,14 +574,25 @@ class KeyboardViewController: UIInputViewController {
         if !state.showsIntelligenceButton { setIfChanged(\.isShowingIntelligence, false) }
         // The grammatically fitting next words for the Intelligence page's Prediction Intelligence section,
         // which is part of Prediction Intelligence (none while that's turned off).
-        setIfChanged(\.intelligentWords, state.showsIntelligenceButton && state.settings.useAppleIntelligence ? candidates : [])
-        guard canUseIntelligence, WordPredictor.partialWord(in: context).isEmpty else { return }
+        // Shown once their pictures are found (see `showIntelligentWords`), unless Prediction
+        // Intelligence predicts what comes next first, which finds them for its own list.
+        pagePictureTask?.cancel()
+        isPredictingPhrases = false
+        let words = state.showsIntelligenceButton && state.settings.useAppleIntelligence ? candidates : []
+        setIfChanged(\.intelligentWords, pictures.withKnownPictures(words))
+        guard canUseIntelligence, WordPredictor.partialWord(in: context).isEmpty else {
+            showIntelligentWords(words)
+            return
+        }
 
         let sentence = WordPredictor.currentSentence(in: context)
         let examples = predictor.recentSentences
         // Earlier sentences in the same text, so the meaning fits the conversation.
         let earlier = context.range(of: sentence, options: .backwards).map { String(context[..<$0.lowerBound]) } ?? ""
         predictNextPhrases(after: sentence, earlier: earlier, examples: examples, candidates: candidates)
+        if !isPredictingPhrases {
+            showIntelligentWords(words)
+        }
 
         guard state.settings.useQuickWording, sentence.split(separator: " ").count >= 2 else { return }
         sentenceTask = Task { [weak self] in
@@ -534,6 +615,7 @@ class KeyboardViewController: UIInputViewController {
         guard state.settings.useAppleIntelligence, state.isShowingIntelligence,
               !sentence.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         state.isThinkingPhrases = true
+        isPredictingPhrases = true
         phraseTask = Task { [weak self] in
             // Wait for a pause, so it doesn't work on every tap.
             try? await Task.sleep(for: .milliseconds(500))
@@ -552,7 +634,14 @@ class KeyboardViewController: UIInputViewController {
             }
             let shown = Set(predicted.map { $0.text.lowercased() })
             let rest = candidates.filter { !shown.contains($0.text.lowercased()) }
-            self.state.intelligentWords = predicted + rest
+            // The Generating panel stays until every word has its picture.
+            self.updatePictureOptions()
+            let words = self.state.settings.showSymbols
+                ? await self.pictures.withPictures(predicted + rest, after: sentence)
+                : predicted + rest
+            guard !Task.isCancelled else { return }
+            self.isPredictingPhrases = false
+            self.state.intelligentWords = words
             self.state.isThinkingPhrases = false
         }
     }
@@ -591,6 +680,7 @@ class KeyboardViewController: UIInputViewController {
     @discardableResult
     private func rerankWithAppleIntelligence(context: String, standard: [AACWord], candidates: [AACWord]) -> Bool {
         rankTask?.cancel()
+        barPictureTask?.cancel()
         setIfChanged(\.isRankingSuggestions, false)
         guard state.settings.useAppleIntelligence, PredictionRanker.isSupported,
               WordPredictor.partialWord(in: context).isEmpty else { return false }
@@ -623,7 +713,7 @@ class KeyboardViewController: UIInputViewController {
                 self.rankedCache[key] = ranked
                 self.apply(ranked: ranked, candidates: candidates, standard: standard)
             } else {
-                self.state.suggestions = standard
+                self.showSuggestions(standard)
             }
         }
         return true
@@ -641,10 +731,17 @@ class KeyboardViewController: UIInputViewController {
         for word in standard where words.count < standard.count && !words.contains(where: { $0.text.lowercased() == word.text.lowercased() }) {
             words.append(word)
         }
-        state.suggestions = Array(words.prefix(max(standard.count, 1)))
+        // Shown once each word has its picture (the shimmer stays until then).
+        showSuggestions(Array(words.prefix(max(standard.count, 1))))
         if state.showsIntelligenceButton {
             let picked = Set(words.map { $0.text.lowercased() })
-            state.intelligentWords = words + state.intelligentWords.filter { !picked.contains($0.text.lowercased()) }
+            let pageWords = words + state.intelligentWords.filter { !picked.contains($0.text.lowercased()) }
+            if isPredictingPhrases {
+                // Replaced (with pictures) when the prediction of what comes next arrives.
+                state.intelligentWords = pageWords
+            } else {
+                showIntelligentWords(pageWords)
+            }
         }
     }
 

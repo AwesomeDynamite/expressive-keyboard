@@ -95,6 +95,49 @@ enum IntelligenceFeatures {
         return []
     }
 
+    /// How to picture a predicted word or phrase that has no pictogram of its own: simple
+    /// words to look up in ARASAAC, most fitting first, and an emoji if none of them has one.
+    struct PictureIdea: Sendable {
+        var keywords: [String]
+        var emoji: String
+    }
+
+    /// Picture ideas for Prediction Intelligence tiles without a picture, keyed by
+    /// `phraseKey`. `sentence` is what was typed, so a word is pictured in its meaning there
+    /// ("so" in "I am so" pictures "very"). Empty if the model isn't available or is slow.
+    static func pictureIdeas(for phrases: [String], after sentence: String) async -> [String: PictureIdea] {
+        guard !phrases.isEmpty else { return [:] }
+        #if canImport(FoundationModels)
+        if PredictionRanker.isSupported {
+            guard let pictures = await withTimeout(.seconds(5), {
+                try await Model.pictures(for: phrases, after: sentence)
+            }) else { return [:] }
+            var ideas: [String: PictureIdea] = [:]
+            for (index, picture) in pictures.enumerated() {
+                // Matched by the phrase the model repeated, or by position if it reworded it.
+                let key = phrases.map(phraseKey).contains(phraseKey(picture.phrase))
+                    ? phraseKey(picture.phrase)
+                    : (index < phrases.count ? phraseKey(phrases[index]) : nil)
+                guard let key, ideas[key] == nil else { continue }
+                let keywords = picture.keywords
+                    .map { clean($0).lowercased() }
+                    .filter { !$0.isEmpty && $0.count <= 30 }
+                let emoji = clean(picture.emoji)
+                ideas[key] = PictureIdea(keywords: Array(keywords.prefix(3)), emoji: isSingleEmoji(emoji) ? emoji : "")
+            }
+            return ideas
+        }
+        #endif
+        return [:]
+    }
+
+    /// Whether `text` is exactly one emoji (not a letter, digit, or symbol like #).
+    static func isSingleEmoji(_ text: String) -> Bool {
+        guard text.count == 1, let first = text.unicodeScalars.first else { return false }
+        return first.properties.isEmojiPresentation
+            || (first.properties.isEmoji && text.unicodeScalars.count > 1)
+    }
+
     /// Phrase ideas for `topic` (a list name, a word, or anything the person typed).
     /// `existing` (phrases already saved or shown) are left out, so asking again gives new
     /// ideas. `round` (0 for the first batch, then 1, 2, …) turns each "More Ideas" batch
@@ -246,6 +289,22 @@ private struct NextPhrases {
 }
 
 @Generable
+private struct PhrasePicture {
+    @Guide(description: "The word or phrase, exactly as given.")
+    var phrase: String
+    @Guide(description: "1 to 3 simple English words a picture dictionary would have a picture for, that show what the phrase means here, most fitting first. Use concrete nouns, actions, or feelings (like \"finish\", \"agree\", \"think\", \"very\"), not the small words of the phrase.", .maximumCount(3))
+    var keywords: [String]
+    @Guide(description: "One emoji that best pictures what the phrase means here.")
+    var emoji: String
+}
+
+@Generable
+private struct PhrasePictures {
+    @Guide(description: "One entry for each word or phrase, in the same order.")
+    var pictures: [PhrasePicture]
+}
+
+@Generable
 private struct GeneratedPhrase {
     @Guide(description: "Something a person would really say out loud, in the first person.")
     var text: String
@@ -349,6 +408,33 @@ private enum Model {
             else { return nil }
             return words.dropFirst(typed.count).prefix(4).joined(separator: " ")
         }
+    }
+
+    /// Picture keywords and an emoji for each of `phrases`, in their meaning after `sentence`.
+    static func pictures(for phrases: [String], after sentence: String) async throws -> [PhrasePicture] {
+        let session = LanguageModelSession(instructions: """
+            You choose pictures for word tiles on an AAC keyboard. Each word or phrase needs a \
+            picture that shows its meaning, so the person can recognize it without reading. \
+            For each one, give simple picture-dictionary words for what it means in their \
+            sentence, and one emoji that pictures it.
+
+            Examples:
+            done → keywords: finish, end | emoji: ✅
+            about that → keywords: think, idea | emoji: 💭
+            sure → keywords: yes, agree | emoji: 👍
+            so (after "I am") → keywords: very, a lot | emoji: ➕
+            """)
+        let prompt = """
+            Their sentence so far: \(sentence)
+            Words and phrases that come next:
+            \(phrases.map { "- " + $0 }.joined(separator: "\n"))
+            """
+        let response = try await session.respond(
+            to: prompt,
+            generating: PhrasePictures.self,
+            options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60 * phrases.count + 40)
+        )
+        return response.content.pictures
     }
 
     static func phrases(about topic: String, angle: String?, avoiding existing: [String], count: Int) async throws -> [GeneratedPhrase] {

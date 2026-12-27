@@ -1,6 +1,6 @@
 # Expressive Keyboard Privacy Policy
 
-_Last updated: December 25, 2026_
+_Last updated: December 26, 2026_
 
 Expressive Keyboard is made by one person, Alexander Bindas, not a company or team. "I" and "me" in this policy means me.
 
@@ -53,7 +53,7 @@ Everything built in works offline. The app connects to the internet only when yo
 
 - **Pictogram search.** The word you search for is sent to [ARASAAC](https://arasaac.org) (the Government of Aragón's pictogram library) to find matching pictures. The app also downloads ARASAAC's list of keywords to suggest searches.
 - **Choosing a picture or Download More Words.** Pictograms are downloaded from ARASAAC and saved on your device.
-- **Prediction Intelligence pictures in the keyboard (with Full Access).** Most predicted words use pictures built into the app. When a predicted word or phrase has no built-in picture, or ARASAAC has a closer one, the keyboard downloads ARASAAC's picture for it while the Intelligence page is open. Only the picture is requested, never the words. The picture is kept only in memory and is gone when the keyboard closes. Without Full Access or a connection, the word shows an emoji instead.
+- **Prediction Intelligence pictures in the keyboard (with Full Access).** Most predicted words use pictures built into the app. When a predicted word or phrase has no built-in picture, or ARASAAC has a closer one, the keyboard downloads ARASAAC's picture for it before showing it in the suggestion bar or on the Intelligence page. If ARASAAC's keyword list has no match, On-Device AI suggests a simple picture word for it (like "finish" for "done"), and that one word may be sent to ARASAAC's search to find a picture. What you typed is never sent. Pictures are kept only in memory and are gone when the keyboard closes. Without Full Access, a connection, or a matching picture, the word shows an emoji On-Device AI picked instead.
 
 These requests contain only the search word or the picture being downloaded. They don't include your name, your word bank, or what you type with the keyboard, though a downloaded Prediction Intelligence picture shows ARASAAC which pictogram was needed. ARASAAC's own privacy policy covers its website and service.
 
