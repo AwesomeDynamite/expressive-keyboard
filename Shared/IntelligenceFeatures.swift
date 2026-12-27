@@ -5,9 +5,13 @@
 //  The On-Device AI features, all run by Apple's on-device model (on devices that
 //  support Apple Intelligence). Nothing is sent anywhere.
 //
-//  - Sentence Intelligence (keyboard): turns a few tapped words ("want water cold") into
-//    clear, well-written sentences that use this person's own words ("Can I have some cold
-//    water please"), without periods or commas (question and exclamation marks stay).
+//  - Phrase Intelligence (keyboard, part of Prediction Intelligence): reads the whole
+//    sentence so far and predicts what the person will say next ("I want" → "to go home",
+//    "something to eat").
+//  - Sentence Intelligence (keyboard): fixes the sentence the person wrote, working out what
+//    they meant when words are missing or out of order ("want water cold" → "I want cold
+//    water"), without periods or commas (question and exclamation marks stay). A sentence
+//    that's already right gets nothing.
 //  - Phrase Playground (app): phrase ideas, each with a picture, for a topic or prompt.
 //
 //  Every function returns an empty list when Apple Intelligence isn't available, is slow,
@@ -27,10 +31,11 @@ enum IntelligenceFeatures {
         var id: String { text.lowercased() }
     }
 
-    /// Up to three full sentences for the words typed so far: well written, in the words this
-    /// person tends to use, without periods or commas. `earlier` is what they already wrote
-    /// before this sentence (so the meaning fits the conversation), and `examples` are
-    /// sentences they wrote before (newest last).
+    /// The sentence typed so far, fixed: what the person most likely meant, written
+    /// correctly, keeping their words wherever possible, without periods or commas. Empty
+    /// when the sentence is already right (or nothing could be worked out). `earlier` is what
+    /// they already wrote before this sentence (so the meaning fits the conversation), and
+    /// `examples` are sentences they wrote before (newest last).
     static func sentences(for words: String, earlier: String = "", examples: [String]) async -> [String] {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.split(separator: " ").count >= 2 else { return [] }
@@ -38,28 +43,53 @@ enum IntelligenceFeatures {
         if PredictionRanker.isSupported {
             let examples = Array(examples.suffix(10))
             let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))
-            // Step 1: work out what they mean, then write sentences for it.
-            guard let draft = await withTimeout(.seconds(6), {
-                try await Model.sentences(for: words, earlier: earlier, examples: examples)
+            guard let fix = await withTimeout(.seconds(6), {
+                try await Model.correction(of: words, earlier: earlier, examples: examples)
             }) else { return [] }
-            let typed = words.lowercased()
-            let drafts = draft.sentences
+            let corrected = withQuestionMark(withoutPeriodsOrCommas(fix.corrected))
+            // Nothing to fix: the sentence was already right (ignoring capitals and marks).
+            guard !corrected.isEmpty, corrected.count <= 160,
+                  phraseKey(withoutPeriodsOrCommas(corrected)) != phraseKey(withoutPeriodsOrCommas(words)),
+                  !hasRepeatedWord(corrected),
+                  // Still says what was typed, not something new.
+                  usesKeyWords(corrected, of: words)
+            else { return [] }
+            return [corrected]
+        }
+        #endif
+        return []
+    }
+
+    /// What the person will most likely say next after `sentence` (the sentence so far):
+    /// short continuations of 1 to 4 words, most likely first. `likelyWords` are the
+    /// keyboard's own next-word guesses, given as hints; `examples` are sentences they wrote
+    /// before (newest last), so the predictions sound like them.
+    static func nextPhrases(after sentence: String, earlier: String = "", examples: [String], likelyWords: [String]) async -> [String] {
+        let sentence = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty else { return [] }
+        #if canImport(FoundationModels)
+        if PredictionRanker.isSupported {
+            let earlier = String(earlier.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300))
+            guard let phrases = await withTimeout(.seconds(5), {
+                try await Model.nextPhrases(
+                    after: sentence,
+                    earlier: earlier,
+                    examples: Array(examples.suffix(8)),
+                    likelyWords: Array(likelyWords.prefix(12))
+                )
+            }) else { return [] }
+            let typed = phraseKey(sentence)
+            let cleaned = phrases
                 .map(withoutPeriodsOrCommas)
-                .filter { !$0.isEmpty && $0.count <= 160 && $0.lowercased() != typed && !hasRepeatedWord($0) }
-            guard !drafts.isEmpty else { return [] }
-            // Step 2: a careful second look. Each sentence is checked for grammar and
-            // whether it makes sense for these words; wrong ones are fixed or dropped.
-            // If the check doesn't finish in time, the drafts that pass the checks below are used.
-            let reviewed = await withTimeout(.seconds(5), {
-                try await Model.review(drafts, words: words, meaning: draft.meaning)
-            })
-            let checked = (reviewed ?? drafts)
-                .map(withoutPeriodsOrCommas)
-                .map(withQuestionMark)
-                .filter { !$0.isEmpty && $0.count <= 160 && $0.lowercased() != typed && !hasRepeatedWord($0) }
-                // Keeps only sentences that still say what was typed.
-                .filter { usesKeyWords($0, of: words) }
-            return unique(checked, limit: 3)
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "?!").union(.whitespaces)) }
+                .filter { phrase in
+                    let wordCount = phrase.split(separator: " ").count
+                    // Something new to add, not the sentence again.
+                    return wordCount >= 1 && wordCount <= 5 && phrase.count <= 40
+                        && !typed.hasSuffix(phraseKey(phrase))
+                        && !phraseKey(phrase).hasPrefix(typed)
+                }
+            return unique(cleaned, limit: 6)
         }
         #endif
         return []
@@ -201,26 +231,18 @@ enum IntelligenceFeatures {
 
 #if canImport(FoundationModels)
 @Generable
-private struct SentenceOptions {
+private struct SentenceCorrection {
     // Filled in first, so the model thinks about the meaning before writing anything.
-    @Guide(description: "Think first: in one short plain sentence, what does this person most likely want to say, and to whom? Use only the key words and the earlier text.")
+    @Guide(description: "Think first: in one short plain sentence, what does this person most likely mean? Use only their words and the earlier text.")
     var meaning: String
-    @Guide(description: "Four different sentences that say that meaning, most likely first. Each is complete, grammatically correct everyday English that makes sense on its own, uses every key word in its correct form, and has no periods or commas. Vary them: for example a statement, a polite request, and a question when they fit.", .count(4))
+    @Guide(description: "Their sentence, fixed so it says that meaning in correct, natural everyday English. Keep their words wherever possible; only add missing small words and endings, fix word forms and order, or swap a word that is clearly wrong. Exactly the same if it was already right. No periods or commas.")
+    var corrected: String
+}
+
+@Generable
+private struct NextPhrases {
+    @Guide(description: "Six different ways their sentence most likely ends, most likely first. Each one starts with exactly the words they already wrote, then adds 1 to 4 more words, and reads as a complete, correct sentence. No periods or commas.", .count(6))
     var sentences: [String]
-}
-
-@Generable
-private struct ReviewedSentence {
-    @Guide(description: "The sentence, corrected if needed so it is grammatically correct, natural, and says the meaning. Exactly the same if it was already right. No periods or commas.")
-    var sentence: String
-    @Guide(description: "True only if the corrected sentence makes sense, fits the meaning, and is something a person would really say.")
-    var makesSense: Bool
-}
-
-@Generable
-private struct SentenceReview {
-    @Guide(description: "One review per sentence, in the same order.")
-    var reviews: [ReviewedSentence]
 }
 
 @Generable
@@ -238,76 +260,95 @@ private struct GeneratedPhrases {
 }
 
 private enum Model {
-    static func sentences(for words: String, earlier: String, examples: [String]) async throws -> SentenceOptions {
+    static func correction(of words: String, earlier: String, examples: [String]) async throws -> SentenceCorrection {
         var instructions = """
-            You help a person who communicates with an AAC keyboard. Tapping is slow, so they \
-            tap only the key words, often without small words, word endings, or the right \
-            order. Work out what they most likely mean and write it as complete, clear, \
-            grammatically correct sentences they could say or send.
+            You fix sentences for a person who communicates with an AAC keyboard. Tapping is \
+            slow, so they often leave out small words and word endings, or tap words in the \
+            wrong order. Work out what they meant and write their sentence correctly.
 
             Rules:
-            - Use every key word, in its correct form (add "to", "the", "is", "-ing", and so on).
+            - Keep their words wherever possible. Only add missing small words ("to", "the", \
+            "is", "a") and endings ("-ing", "-s"), fix word forms and order, or replace a word \
+            that is clearly wrong.
             - Keep their meaning and point of view exactly. "I" means the person; don't change \
             who does what.
-            - Don't add facts, names, places, times, or details they didn't give.
-            - Write well, with proper capitalization, like a thoughtful adult. Not baby talk.
-            - Every sentence must make sense on its own and be something a person would \
-            really say. Read it back before writing it; never output word salad.
-            - Keep each sentence under 15 words.
-            - Don't use periods or commas. Question marks and exclamation marks are fine.
-            - If the key words start with a question word (what, where, when, who, why, how, \
-            can, do, is, are), every sentence is a question.
+            - Don't add new ideas, facts, names, places, times, or details.
+            - If the sentence is already correct, return it exactly as it is.
+            - Proper capitalization. Don't use periods or commas. Question marks and \
+            exclamation marks are fine.
+            - If it starts with a question word (what, where, when, who, why, how, can, do, \
+            is, are), it stays a question.
 
             Examples:
-            Key words: want water cold → I want some cold water | Can I have some cold water please | I'd like a cold glass of water
-            Key words: where mom → Where is Mom? | Do you know where Mom is? | Where did Mom go?
-            Key words: tired go bed → I'm tired and want to go to bed | I'm tired so I'm going to bed | Can I go to bed? I'm tired
-            Key words: no like this → I don't like this | I really don't like this | No thank you I don't like this
+            want water cold → I want cold water
+            where mom → Where is Mom?
+            me go store tomorrow → I'm going to the store tomorrow
+            he dont like it → He doesn't like it
+            can I have a snack → Can I have a snack?
+            I am happy today → I am happy today
             """
         if !examples.isEmpty {
-            instructions += "\n\nPrefer the words and phrasing this person uses, while keeping the writing polished. Sentences they wrote before:\n"
+            instructions += "\n\nWhen something is missing, prefer the way this person usually says things. Sentences they wrote before:\n"
                 + examples.map { "- " + $0 }.joined(separator: "\n")
         }
-        var prompt = "Key words: \(words)"
+        var prompt = "Their sentence: \(words)"
         if !earlier.isEmpty {
             prompt = "What they already wrote before this (for context only, don't repeat it): \(earlier)\n" + prompt
         }
         let session = LanguageModelSession(instructions: instructions)
         let response = try await session.respond(
             to: prompt,
-            generating: SentenceOptions.self,
-            options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 260)
+            generating: SentenceCorrection.self,
+            options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 160)
         )
         return response.content
     }
 
-    /// A careful proofread of the drafts: fixes grammar and drops any that don't make sense.
-    static func review(_ drafts: [String], words: String, meaning: String) async throws -> [String] {
-        let session = LanguageModelSession(instructions: """
-            You are a careful proofreader for a person who communicates with an AAC keyboard. \
-            Check each sentence slowly, one at a time.
+    /// Whole sentences that continue `sentence`; the caller keeps only the added words.
+    static func nextPhrases(after sentence: String, earlier: String, examples: [String], likelyWords: [String]) async throws -> [String] {
+        var instructions = """
+            You predict how a person will finish what they are saying. They communicate with \
+            an AAC keyboard, so every word saves them effort. Read their whole sentence so far, \
+            work out where it is going, and finish it in the ways they most likely mean.
 
-            For each sentence:
-            - Fix any grammar mistake: verb forms, missing or wrong small words ("to", "the", \
-            "a", "is"), word order, and pronouns.
-            - It must make sense as something a person would really say, and fit what they \
-            mean. If it doesn't, mark it as not making sense.
-            - It must keep every key word's meaning and the person's point of view ("I" is the person).
-            - Don't add new facts, names, places, or times.
-            - Don't use periods or commas. Question marks and exclamation marks are fine.
-            """)
-        let prompt = """
-            Key words they tapped: \(words)
-            What they mean: \(meaning)
-            Sentences to check:
-            \(drafts.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+            Rules:
+            - Every answer starts with exactly the words they already wrote, then adds 1 to 4 \
+            more words.
+            - Every answer must read as one complete, correct, natural sentence that people \
+            really say in everyday conversation.
+            - Make the answers different from each other, most likely first.
+            - Don't use periods or commas.
+
+            Example:
+            Their sentence so far: We should go
+            Answers: We should go home | We should go outside | We should go now | We should go to the park | We should go eat | We should go together
             """
+        if !examples.isEmpty {
+            instructions += "\n\nThey often say things like this, so prefer their way of talking:\n"
+                + examples.map { "- " + $0 }.joined(separator: "\n")
+        }
+        var prompt = "Their sentence so far: \(sentence)"
+        if !likelyWords.isEmpty {
+            prompt += "\nWords that often come next (hints only): " + likelyWords.joined(separator: ", ")
+        }
+        if !earlier.isEmpty {
+            prompt = "What they already wrote before this (for context only): \(earlier)\n" + prompt
+        }
+        let session = LanguageModelSession(instructions: instructions)
         let response = try await session.respond(
             to: prompt,
-            generating: SentenceReview.self,
-            options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 300)
+            generating: NextPhrases.self,
+            options: GenerationOptions(temperature: 0.3, maximumResponseTokens: 200)
         )
-        return response.content.reviews.filter(\.makesSense).map(\.sentence)
+        // Keep only what comes after their words.
+        let typed = sentence.split(separator: " ")
+        return response.content.sentences.compactMap { full in
+            let words = full.split(separator: " ")
+            guard words.count > typed.count,
+                  zip(words, typed).allSatisfy({ IntelligenceFeatures.phraseKey(String($0)) == IntelligenceFeatures.phraseKey(String($1)) })
+            else { return nil }
+            return words.dropFirst(typed.count).prefix(4).joined(separator: " ")
+        }
     }
 
     static func phrases(about topic: String, angle: String?, avoiding existing: [String], count: Int) async throws -> [GeneratedPhrase] {

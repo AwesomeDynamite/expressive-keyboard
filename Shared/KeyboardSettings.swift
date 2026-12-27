@@ -116,7 +116,7 @@ nonisolated struct KeyboardSettings: Codable, Equatable {
     var showPredictions = true
     /// Let Apple Intelligence (on the device, iOS 26 or later) pick the best predictions.
     var useAppleIntelligence = true
-    /// Sentence Intelligence: offer full sentences for the words tapped so far.
+    /// Sentence Intelligence: offer the sentence typed so far, fixed.
     var useQuickWording = true
     /// Phrase Playground: offer phrase ideas when adding a word or phrase in the app.
     var usePhrasePlayground = true

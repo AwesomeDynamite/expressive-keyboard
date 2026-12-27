@@ -73,6 +73,7 @@ nonisolated enum BuiltInPictograms {
         let file = BuiltInWordBankFile.shared
         return Set((file.categories.flatMap(\.words) + file.phrases).compactMap(\.p))
             .union(predictionIDs.values)
+            .union(numberPadIDs.values)
     }()
 
     /// The pictogram for a word, if it's one of the built-in ones.
@@ -87,6 +88,15 @@ nonisolated enum BuiltInPictograms {
         "food": 4610, "friends": 25792, "funny": 24733, "job": 16087, "luck": 11164,
         "many": 7168, "much": 5521, "name": 27357, "of": 7074, "question": 7217,
         "see you": 6028, "time": 22631, "tv": 25498, "yours": 12281,
+    ]
+
+    /// Bundled pictograms for the number pads' keys: ARASAAC's counting-dots numbers for 1–9
+    /// (so each key shows how many, not just the digit), its "zero" hand for 0, and its
+    /// symbols for the phone pad's + * # and the decimal point.
+    static let numberPadIDs: [String: Int] = [
+        "0": 6972, "1": 4889, "2": 4890, "3": 4891, "4": 4892,
+        "5": 4893, "6": 4894, "7": 4895, "8": 4896, "9": 4897,
+        "+": 3220, "*": 3178, "#": 5095, ".": 3218,
     ]
 
     /// Emoji for predicted words that have no fitting ARASAAC pictogram.
@@ -123,6 +133,13 @@ nonisolated enum BuiltInPictograms {
         bestMatch(for: text) { keywordIDs[$0] }
     }
 
+    /// The best ARASAAC pictogram for a Phrase Intelligence tile, bundled or not: at each step
+    /// a bundled picture wins, then ARASAAC's. So "watch a movie" gets ARASAAC's movie (found
+    /// first, as the last word) rather than the bundled picture for "watch".
+    static func phraseID(for text: String) -> Int? {
+        bestMatch(for: text) { ids[$0] ?? predictionIDs[$0] ?? keywordIDs[$0] }
+    }
+
     /// The main ARASAAC pictogram for each English keyword, loaded when first needed.
     private static let keywordIDs: [String: Int] = {
         guard let url = Bundle.main.url(forResource: "ARASAACKeywords", withExtension: "json"),
@@ -149,8 +166,29 @@ nonisolated enum BuiltInPictograms {
                 break
             }
         }
+        // A longer phrase ("go to the park"): the picture of one of its words, trying the
+        // last words first since that's usually the thing being talked about.
+        let all = text.lowercased().split(separator: " ").map(String.init)
+        guard all.count > 1 else { return nil }
+        for word in all.reversed() where !fillerWords.contains(word) {
+            if predictionEmoji[word] != nil { return nil }
+            for candidate in [word] + baseCandidates(for: word) {
+                if let id = lookup(candidate) { return id }
+            }
+        }
         return nil
     }
+
+    /// The emoji of each built-in word that has one (lowercased), for predicted phrases
+    /// without a picture.
+    private static let bankEmoji: [String: String] = {
+        let file = BuiltInWordBankFile.shared
+        var emoji: [String: String] = [:]
+        for word in file.categories.flatMap(\.words) + file.phrases where !word.s.isEmpty {
+            emoji[word.t.lowercased()] = emoji[word.t.lowercased()] ?? word.s
+        }
+        return emoji
+    }()
 
     /// An emoji for a predicted word without a pictogram (a speech bubble if nothing fits).
     static func suggestionEmoji(for text: String) -> String {
@@ -159,6 +197,13 @@ nonisolated enum BuiltInPictograms {
         let words = key.split(separator: " ").map(String.init)
         for word in words.reversed() {
             if let emoji = predictionEmoji[word] { return emoji }
+        }
+        // Otherwise the emoji of a built-in word in it ("my phone" → 📱).
+        if let emoji = bankEmoji[key] { return emoji }
+        for word in words.reversed() where !fillerWords.contains(word) {
+            for candidate in [word] + baseCandidates(for: word) {
+                if let emoji = bankEmoji[candidate] { return emoji }
+            }
         }
         return "💬"
     }

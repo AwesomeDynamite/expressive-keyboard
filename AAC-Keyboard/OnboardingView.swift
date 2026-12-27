@@ -41,12 +41,17 @@ struct OnboardingView: View {
     private var isLastStep: Bool { step == steps.last }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            page(.welcome)
-                .navigationDestination(for: Step.self) { page($0) }
+        // One Continue button for the whole guide, pinned to the bottom like Apple's setup
+        // screens. It sits below the pages rather than over them, so the pages scroll in the
+        // space above it and nothing ever slides underneath.
+        VStack(spacing: 0) {
+            NavigationStack(path: $path) {
+                page(.welcome)
+                    .navigationDestination(for: Step.self) { page($0) }
+            }
+            controls
+                .background(Color(.systemBackground))
         }
-        // One Continue button for the whole guide, pinned to the bottom like Apple's setup screens.
-        .adaptiveSafeAreaBar(edge: .bottom) { controls }
         .interactiveDismissDisabled()
     }
 
@@ -90,10 +95,10 @@ struct OnboardingView: View {
                 subtitle: "Talk by tapping words and pictures. Each tap types a word, and the keyboard can say it out loud."
             )
             VStack(alignment: .leading, spacing: 20) {
-                    FeatureRow(symbol: "photo.on.rectangle", title: "Words with pictures", text: "Nearly 2,000 everyday words with ARASAAC pictograms, sorted into categories.")
-                    FeatureRow(symbol: "speaker.wave.2.fill", title: "Speaks out loud", text: "Hear each word as you tap it, or the whole sentence at once.")
-                    FeatureRow(symbol: "star.fill", title: "Favorites and phrases", text: "Keep the words and sentences you use most right at the front.")
-                    FeatureRow(symbol: "wifi.slash", title: "Works offline", text: "Everything built in works without the internet.")
+                    FeatureRow(symbol: "photo.on.rectangle", title: "Words with pictures", text: "Nearly 2,000 everyday words with ARASAAC pictograms, sorted into categories.", drawsInAfter: 0.45)
+                    FeatureRow(symbol: "speaker.wave.2.fill", title: "Speaks out loud", text: "Hear each word as you tap it, or the whole sentence at once.", drawsInAfter: 0.60)
+                    FeatureRow(symbol: "star.fill", title: "Favorites and phrases", text: "Keep the words and sentences you use most right at the front.", drawsInAfter: 0.75)
+                    FeatureRow(symbol: "wifi.slash", title: "Works offline", text: "Everything built in works without the internet.", drawsInAfter: 0.90)
             }
         }
     }
@@ -106,9 +111,9 @@ struct OnboardingView: View {
                 subtitle: "Expressive Keyboard works in any app once it's added in Settings."
             )
             VStack(alignment: .leading, spacing: 20) {
-                    StepCard(number: 1, text: "Tap **Open Settings** below.")
-                    StepCard(number: 2, text: "Tap **Keyboards**.")
-                    StepCard(number: 3, text: "Turn on **Expressive Keyboard**.")
+                    StepCard(number: 1, text: "Tap **Open Settings** below.", drawsInAfter: 0.45)
+                    StepCard(number: 2, text: "Tap **Keyboards**.", drawsInAfter: 0.60)
+                    StepCard(number: 3, text: "Turn on **Expressive Keyboard**.", drawsInAfter: 0.75)
             }
             openSettingsButton
             Text("You can also go to **Settings › General › Keyboard › Keyboards › Add New Keyboard…** and choose Expressive Keyboard.")
@@ -126,8 +131,8 @@ struct OnboardingView: View {
                 subtitle: "Full Access lets the keyboard speak words out loud and tap gently when you press a key."
             )
             VStack(alignment: .leading, spacing: 20) {
-                    StepCard(number: 1, text: "In the same **Keyboards** screen, tap **Expressive Keyboard**.")
-                    StepCard(number: 2, text: "Turn on **Allow Full Access**, then tap **Allow**.")
+                    StepCard(number: 1, text: "In the same **Keyboards** screen, tap **Expressive Keyboard**.", drawsInAfter: 0.45)
+                    StepCard(number: 2, text: "Turn on **Allow Full Access**, then tap **Allow**.", drawsInAfter: 0.60)
             }
             openSettingsButton
             Label {
@@ -189,6 +194,7 @@ struct OnboardingView: View {
         return VStack(spacing: 20) {
             VStack(spacing: 10) {
                 GlowingSymbol(name: "sparkles", size: headerSymbolSize)
+                    .modifier(DrawsIn(delay: 0.15))
                 Text("On-Device AI")
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
@@ -202,19 +208,22 @@ struct OnboardingView: View {
                 intelligenceToggle(
                     "Prediction Intelligence",
                     symbol: "text.word.spacing",
-                    text: "Picks the most natural next words by understanding your whole sentence.",
+                    text: "Reads your whole sentence to pick the next words and predict what you'll say next.",
+                    drawsInAfter: 0.45,
                     isOn: $store.settings.useAppleIntelligence
                 )
                 intelligenceToggle(
                     "Sentence Intelligence",
                     symbol: "text.bubble",
-                    text: "Turns a few tapped words into complete, well-written sentences that use your own words.",
+                    text: "Fixes the sentence you wrote, working out what you meant when words are missing or out of order.",
+                    drawsInAfter: 0.60,
                     isOn: $store.settings.useQuickWording
                 )
                 intelligenceToggle(
                     "Phrase Playground",
                     symbol: "sparkles.rectangle.stack",
                     text: "Generate phrase ideas for any topic and keep the ones you like.",
+                    drawsInAfter: 0.75,
                     isOn: $store.settings.usePhrasePlayground
                 )
             }
@@ -231,10 +240,11 @@ struct OnboardingView: View {
         }
     }
 
-    private func intelligenceToggle(_ title: LocalizedStringKey, symbol: String, text: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+    private func intelligenceToggle(_ title: LocalizedStringKey, symbol: String, text: LocalizedStringKey, drawsInAfter delay: Double, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             HStack(alignment: .top, spacing: 14) {
                 GlowingSymbol(name: symbol, size: 24)
+                    .modifier(DrawsIn(delay: delay))
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -255,11 +265,11 @@ struct OnboardingView: View {
                 subtitle: "Make Expressive Keyboard your own."
             )
             VStack(alignment: .leading, spacing: 20) {
-                    FeatureRow(symbol: "star.fill", title: "Favorites", text: "In Word Bank, touch and hold any word and choose Add to Favorites. Favorites show first on the keyboard.")
-                    FeatureRow(symbol: "text.bubble.fill", title: "Phrases", text: "Save whole sentences like “I need a break” to say them with one tap.")
-                    FeatureRow(symbol: "plus.circle.fill", title: "Your own words", text: "Search Word Bank for a word you need. If it's not there, add it and pick a picture.")
-                    FeatureRow(symbol: "keyboard.badge.ellipsis.fill", title: "Customize", text: "Change button size, pictures, colors, and the speaking voice, with a live preview.")
-                    FeatureRow(symbol: "arrow.down.circle.fill", title: "More words", text: "Download thousands more pictograms from Settings › Download More Words.")
+                    FeatureRow(symbol: "star.fill", title: "Favorites", text: "In Word Bank, touch and hold any word and choose Add to Favorites. Favorites show first on the keyboard.", drawsInAfter: 0.45)
+                    FeatureRow(symbol: "text.bubble.fill", title: "Phrases", text: "Save whole sentences like “I need a break” to say them with one tap.", drawsInAfter: 0.60)
+                    FeatureRow(symbol: "plus.circle.fill", title: "Your own words", text: "Search Word Bank for a word you need. If it's not there, add it and pick a picture.", drawsInAfter: 0.75)
+                    FeatureRow(symbol: "keyboard.badge.ellipsis.fill", title: "Customize", text: "Change button size, pictures, colors, and the speaking voice, with a live preview.", drawsInAfter: 0.90)
+                    FeatureRow(symbol: "arrow.down.circle.fill", title: "More words", text: "Download thousands more pictograms from Settings › Download More Words.", drawsInAfter: 1.05)
             }
         }
     }
@@ -271,10 +281,7 @@ struct OnboardingView: View {
         VStack(spacing: 10) {
             Group {
                 if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: headerSymbolSize))
-                        .foregroundStyle(.tint)
-                        .symbolRenderingMode(.hierarchical)
+                    DrawnSymbol(name: symbol, size: headerSymbolSize)
                 } else {
                     // A picture of the app icon (exported from KeyboardAppIcon.icon, with
                     // light and dark versions). The rounded shape is part of the image.
@@ -283,6 +290,7 @@ struct OnboardingView: View {
                         .scaledToFit()
                         .frame(width: 96, height: 96)
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                        .modifier(PopIn())
                 }
             }
             .accessibilityHidden(true)
@@ -351,12 +359,15 @@ struct OnboardingView: View {
 private struct StepCard: View {
     let number: Int
     let text: LocalizedStringKey
+    /// Seconds after the page appears to draw the number in; `nil` shows it at once.
+    var drawsInAfter: Double?
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "\(number).circle.fill")
                 .font(.title2)
                 .foregroundStyle(.tint)
+                .modifier(DrawsIn(delay: drawsInAfter))
                 .accessibilityLabel("Step \(number)")
             Text(text)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -370,12 +381,15 @@ struct FeatureRow: View {
     let symbol: String
     let title: String
     let text: String
+    /// Seconds after the page appears to draw the icon in; `nil` shows it at once.
+    var drawsInAfter: Double?
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
                 .font(.title2)
                 .foregroundStyle(.tint)
+                .modifier(DrawsIn(delay: drawsInAfter))
                 .frame(width: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -424,5 +438,60 @@ struct GlowingSymbol: View {
                 guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { isBright = true }
             }
+    }
+}
+
+// MARK: - Animation
+
+/// Draws a symbol in, stroke by stroke, like the icons on iPhone's own setup screens
+/// (symbols without drawing data fade in instead). Only icons move; text stays put. With
+/// Reduce Motion, or with no delay, the symbol is simply shown.
+private struct DrawsIn: ViewModifier {
+    let delay: Double?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDrawn = false
+
+    func body(content: Content) -> some View {
+        if let delay, !reduceMotion {
+            content
+                .symbolEffect(.drawOff, isActive: !isDrawn)
+                .task {
+                    guard !isDrawn else { return }
+                    try? await Task.sleep(for: .seconds(delay))
+                    isDrawn = true
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The welcome page's app icon: grows into place with a little bounce.
+private struct PopIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isShown || reduceMotion ? 1 : 0.6)
+            .opacity(isShown ? 1 : 0)
+            .onAppear {
+                withAnimation(.spring(duration: 0.7, bounce: 0.35).delay(0.1)) { isShown = true }
+            }
+    }
+}
+
+/// A page's big symbol, drawn in as the page appears.
+private struct DrawnSymbol: View {
+    let name: String
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: size))
+            .foregroundStyle(.tint)
+            .symbolRenderingMode(.hierarchical)
+            .modifier(DrawsIn(delay: 0.15))
     }
 }

@@ -10,14 +10,48 @@ import SwiftUI
 
 // MARK: - Keyboard diagram
 
-/// The device whose keyboard the diagram shows. The keys differ a little: iPad adds the
-/// globe and Hide Keyboard keys; on iPhone the globe sits below the keyboard.
-enum KeyboardGuidePlatform: String, CaseIterable, Identifiable {
-    case iPhone, iPad
-    var id: Self { self }
+/// The kind of device the app is running on, as far as the keyboard's keys go. The keyboard
+/// shows the globe key itself only where iOS doesn't put one below it (iPad and iPhones with
+/// a Home button, and iPhone Duo), and a Hide Keyboard key only on iPad. The setup guide's diagram and the
+/// Customize preview both use this, so they match the real keyboard on this device.
+enum KeyboardGuidePlatform {
+    /// An iPhone with Face ID: the globe sits below the keyboard.
+    case iPhone
+    /// An iPhone with a Home button (like iPhone SE): the globe key is on the keyboard.
+    case iPhoneWithHomeButton
+    /// iPhone Duo, folded or unfolded: the globe key is on the keyboard.
+    case iPhoneDuo
+    case iPad
 
     static var current: Self {
-        UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
+        if UIDevice.current.userInterfaceIdiom == .pad { return .iPad }
+        // Remembered by ContentView the first time the app sees the fold. Folded, the Duo's
+        // outer screen is still wider (466 pt) than any other iPhone (440 pt at most).
+        if UserDefaults.standard.bool(forKey: "deviceHasFoldingDisplay") { return .iPhoneDuo }
+        if let screen = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.screen }).first,
+           min(screen.bounds.width, screen.bounds.height) >= 460 {
+            return .iPhoneDuo
+        }
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first
+        // No home indicator at the bottom of the screen means a Home button.
+        if let window, window.safeAreaInsets.bottom == 0 { return .iPhoneWithHomeButton }
+        return .iPhone
+    }
+
+    /// Whether the keyboard has its own globe (next keyboard) key on this device.
+    var showsGlobeKey: Bool { self != .iPhone }
+    /// Whether the keyboard has a Hide Keyboard key on this device.
+    var showsDismissKey: Bool { self == .iPad }
+
+    var name: String {
+        switch self {
+        case .iPhone, .iPhoneWithHomeButton: "iPhone"
+        case .iPhoneDuo: "iPhone Duo"
+        case .iPad: "iPad"
+        }
     }
 }
 
@@ -31,10 +65,10 @@ private struct KeyboardPart: Identifiable {
     var id: Int { number }
 }
 
-/// "How the Keyboard Works": a drawing of the keyboard with numbered badges, then what
-/// each numbered part does. A picker switches between the iPhone and iPad layouts.
+/// "How the Keyboard Works": a drawing of this device's keyboard with numbered badges, then
+/// what each numbered part does.
 struct KeyboardGuideDiagram: View {
-    @State var platform: KeyboardGuidePlatform = .current
+    var platform: KeyboardGuidePlatform = .current
     /// Mentions the Intelligence button where On-Device AI can work.
     var showsIntelligence = false
 
@@ -50,7 +84,7 @@ struct KeyboardGuideDiagram: View {
                          text: "Tap a word to type it. If speaking is on, you'll hear it too."),
         ]
         var keys: [(KeyboardPart.Kind, String, String)] = []
-        if platform == .iPad {
+        if platform.showsGlobeKey {
             keys.append((.key("globe"), "Next Keyboard", "Switches to your other keyboards."))
         }
         keys += [
@@ -61,7 +95,7 @@ struct KeyboardGuideDiagram: View {
             (.key("delete.left"), "Delete", "Deletes the last word. Hold it to keep deleting."),
             (.key("return"), "Return", "Starts a new line, or sends in some apps."),
         ]
-        if platform == .iPad {
+        if platform.showsDismissKey {
             keys.append((.key("keyboard.chevron.compact.down"), "Hide Keyboard", "Puts the keyboard away."))
         }
         for (kind, title, text) in keys {
@@ -72,16 +106,9 @@ struct KeyboardGuideDiagram: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Picker("Device", selection: $platform.animation(.snappy)) {
-                ForEach(KeyboardGuidePlatform.allCases) { platform in
-                    Text(platform.rawValue).tag(platform)
-                }
-            }
-            .pickerStyle(.segmented)
-
             drawing
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Diagram of the \(platform.rawValue) keyboard. Each numbered part is explained below.")
+                .accessibilityLabel("Diagram of the keyboard on \(platform.name). Each numbered part is explained below.")
 
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(parts) { part in
@@ -89,12 +116,26 @@ struct KeyboardGuideDiagram: View {
                 }
             }
 
-            if platform == .iPhone {
-                Text("On iPhone, switch keyboards with the globe button below the keyboard. On a small screen, the speaking key may be hidden to make room.")
+            if let note {
+                Text(note)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+        }
+    }
+
+    /// A note under the legend about what's different on this device.
+    private var note: String? {
+        switch platform {
+        case .iPhone:
+            "On iPhone, switch keyboards with the globe button below the keyboard. On a small screen, the speaking key may be hidden to make room."
+        case .iPhoneWithHomeButton:
+            "On a small screen, the speaking key may be hidden to make room."
+        case .iPhoneDuo:
+            "The inner and outer screens can each have their own keyboard height and button size in Customize."
+        case .iPad:
+            nil
         }
     }
 

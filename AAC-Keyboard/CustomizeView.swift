@@ -11,7 +11,6 @@ import AVFoundation
 
 struct CustomizeView: View {
     @Environment(WordBankStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var synthesizer = AVSpeechSynthesizer()
     /// Kept across updates so the preview stays on the page you picked (like the 123 page)
@@ -19,6 +18,8 @@ struct CustomizeView: View {
     @State private var previewState = KeyboardState(bank: .standard, settings: KeyboardSettings())
     /// Height of the whole screen, used to keep the preview from crowding out the settings.
     @State private var availableHeight: CGFloat = .infinity
+    /// The width the preview has to fit in, measured on layout.
+    @State private var previewWidth: CGFloat = 0
     /// iPhone Duo: its inner and outer screens each have their own keyboard height and button
     /// size. This is which one the Size controls (and the preview) show; it starts on the
     /// screen the app is on.
@@ -56,9 +57,13 @@ struct CustomizeView: View {
             .onGeometryChange(for: Bool.self) { $0.hasFoldingDisplay } action: { isInner in
                 editsInnerScreen = isInner
             }
-            .onChange(of: horizontalSizeClass, initial: true) { _, sizeClass in
-                // Show the iPad's hide keyboard key in the preview on iPad.
-                previewState.showsDismissKey = sizeClass == .regular
+            // Show the same keys the real keyboard has on this device: iPad has the globe and
+            // hide keyboard keys; iPhone Duo and iPhones with a Home button have the globe key;
+            // iPhones with Face ID have neither (their globe sits below the keyboard).
+            .onAppear {
+                let platform = KeyboardGuidePlatform.current
+                previewState.showsDismissKey = platform.showsDismissKey
+                previewState.showsGlobeKey = platform.showsGlobeKey
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
@@ -68,12 +73,32 @@ struct CustomizeView: View {
         }
     }
 
+    /// How wide the real keyboard is on iPhone: the full width of the app's window. On iPad
+    /// the preview is already wide enough, so it isn't scaled.
+    private static var keyboardWidth: CGFloat? {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
+        return UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.bounds.width
+    }
+
     /// The keyboard as it will look, pinned above the settings.
     private var preview: some View {
         VStack(spacing: 4) {
-            AACKeyboardView(state: previewState, actions: .preview)
+            // The preview has margins, so it's narrower than the real keyboard. Lay the keyboard
+            // out at the real keyboard's width and scale it down to fit, so it shows the same
+            // keys (a narrower keyboard drops the speaker key to make room).
+            let width = max(previewWidth, Self.keyboardWidth ?? previewWidth)
+            let scale = previewWidth > 0 && width > 0 ? previewWidth / width : 1
+            Color.clear
                 .frame(height: previewHeight)
                 .frame(maxWidth: 900)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { previewWidth = $0 }
+                .overlay {
+                    AACKeyboardView(state: previewState, actions: .preview)
+                        .frame(width: width, height: previewHeight / scale)
+                        .scaleEffect(scale)
+                }
                 .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
                 .clipShape(.rect(cornerRadius: 16))
                 .accessibilityElement(children: .contain)

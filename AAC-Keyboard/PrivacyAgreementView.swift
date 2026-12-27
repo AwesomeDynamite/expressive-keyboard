@@ -16,62 +16,67 @@ struct PrivacyAgreementView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var headerSymbolSize: CGFloat = 56
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    VStack(spacing: 12) {
-                        Image(systemName: "hand.raised.fill")
-                            .font(.system(size: headerSymbolSize))
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                        Text("Your Privacy")
-                            .font(.largeTitle.bold())
-                            .multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Expressive Keyboard is built so that what you say stays with you.")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 24)
+        // The Agree button sits below the scrolling summary rather than over it, like the
+        // setup guide's Continue button, so nothing ever slides underneath it.
+        VStack(spacing: 0) {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 28) {
+                        VStack(spacing: 12) {
+                            Image(systemName: "hand.raised.fill")
+                                .font(.system(size: headerSymbolSize))
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
+                            Text("Your Privacy")
+                                .font(.largeTitle.bold())
+                                .multilineTextAlignment(.center)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Expressive Keyboard is built so that what you say stays with you.")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.top, 24)
 
-                    VStack(alignment: .leading, spacing: 20) {
-                        FeatureRow(
-                            symbol: "iphone",
-                            title: "Stays on your device",
-                            text: "Your words, pictures, photos, and settings are saved only on this device."
-                        )
-                        FeatureRow(
-                            symbol: "text.word.spacing",
-                            title: "Private predictions",
-                            text: "The keyboard learns the words and sentences you use to predict what's next. What it learns stays on this device and is never uploaded."
-                        )
-                        FeatureRow(
-                            symbol: "eye.slash",
-                            title: "No tracking",
-                            text: "No accounts, ads, or analytics. Nothing you type is collected or sent anywhere."
-                        )
-                        FeatureRow(
-                            symbol: "magnifyingglass",
-                            title: "Internet only when you ask",
-                            text: "Searching for or downloading pictograms sends only the search word to ARASAAC."
-                        )
-                    }
+                        VStack(alignment: .leading, spacing: 20) {
+                            FeatureRow(
+                                symbol: "iphone",
+                                title: "Stays on your device",
+                                text: "Your words, pictures, photos, and settings are saved only on this device."
+                            )
+                            FeatureRow(
+                                symbol: "text.word.spacing",
+                                title: "Private predictions",
+                                text: "The keyboard learns the words and sentences you use to predict what's next. What it learns stays on this device and is never uploaded."
+                            )
+                            FeatureRow(
+                                symbol: "eye.slash",
+                                title: "No tracking",
+                                text: "No accounts, ads, or analytics. Nothing you type is collected or sent anywhere."
+                            )
+                            FeatureRow(
+                                symbol: "magnifyingglass",
+                                title: "Internet only when you ask",
+                                text: "Searching for or downloading pictograms sends only the search word to ARASAAC."
+                            )
+                        }
 
-                    Link(destination: SettingsView.privacyPolicyURL) {
-                        Label("Read the Privacy Policy", systemImage: "arrow.up.right.square")
-                            .font(.body.weight(.semibold))
+                        Link(destination: SettingsView.privacyPolicyURL) {
+                            Label("Read the Privacy Policy", systemImage: "arrow.up.right.square")
+                                .font(.body.weight(.semibold))
+                        }
+                        .accessibilityIdentifier("agreementPrivacyPolicyLink")
                     }
-                    .accessibilityIdentifier("agreementPrivacyPolicyLink")
+                    .padding(.horizontal, 24)
+                    .padding(.bottom)
+                    .frame(maxWidth: 600)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
+                .navigationBarTitleDisplayMode(.inline)
             }
-            .navigationBarTitleDisplayMode(.inline)
+            agreeButton
+                .background(Color(.systemBackground))
         }
-        .adaptiveSafeAreaBar(edge: .bottom) { agreeButton }
         .interactiveDismissDisabled()
     }
 

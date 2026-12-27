@@ -45,6 +45,8 @@ class KeyboardViewController: UIInputViewController {
     private static let handledRankingResetKey = "handledPredictionIntelligenceResetDate"
     /// The Sentence Intelligence request in flight, cancelled when the text changes.
     private var sentenceTask: Task<Void, Never>?
+    /// Phrase Intelligence's pending prediction of what comes next.
+    private var phraseTask: Task<Void, Never>?
     /// The last Sentence Intelligence sentence inserted (with its trailing space), so
     /// choosing another one right after replaces it completely.
     private var lastInsertedSentence: String?
@@ -73,7 +75,12 @@ class KeyboardViewController: UIInputViewController {
             insertPunctuation: { [weak self] mark in self?.insertPunctuation(mark) },
             insertSymbol: { [weak self] symbol in self?.insertSymbol(symbol) },
             insertSpace: { [weak self] in self?.textDocumentProxy.insertText(" ") },
+            insertText: { [weak self] text, spoken in self?.insertText(text, speaking: spoken) },
             deleteWord: { [weak self] in self?.deleteWord() },
+            deleteCharacter: { [weak self] in
+                self?.textDocumentProxy.deleteBackward()
+                self?.updateSuggestions()
+            },
             returnKey: { [weak self] in self?.insertReturn() },
             speakText: { [weak self] in self?.speakTextBeforeCursor() },
             toggleSpeech: { [weak self] in self?.toggleSpeech() },
@@ -83,7 +90,14 @@ class KeyboardViewController: UIInputViewController {
 
         // Folding or unfolding the iPhone Duo reloads the keyboard; come back on the same page.
         restorePageIfRecent()
-        state.onPageChange = { [weak self] in self?.savePage() }
+        state.onPageChange = { [weak self] in
+            guard let self else { return }
+            savePage()
+            // Phrase Intelligence predicts only while its page is open, so opening it starts.
+            if state.isShowingIntelligence, phraseTask == nil {
+                updateSuggestions()
+            }
+        }
 
         // Host the SwiftUI keyboard inside the input view.
         let feedback = KeyFeedback { [weak self] kind in self?.playKeyFeedback(kind) }
@@ -201,6 +215,9 @@ class KeyboardViewController: UIInputViewController {
             learnSentence(endingAt: lastContext)
         }
         lastContext = context
+        // Moving to another text field can change what the return key does.
+        setIfChanged(\.returnKeyAction, returnKeyAction)
+        updateInputLayout()
         updateSuggestions()
     }
 
@@ -271,6 +288,9 @@ class KeyboardViewController: UIInputViewController {
         setIfChanged(\.showsGlobeKey, needsInputModeSwitchKey)
         // iPad keyboards have a key to hide the keyboard; iPhones hide it by scrolling or tapping away.
         setIfChanged(\.showsDismissKey, traitCollection.userInterfaceIdiom == .pad)
+        // A blue Send key in apps whose return key sends, like the system keyboard.
+        setIfChanged(\.returnKeyAction, returnKeyAction)
+        updateInputLayout()
         // iPhone Duo: switch to the other screen's height and button size after folding or
         // unfolding.
         let isInner = Self.isInnerScreen(view)
@@ -291,6 +311,55 @@ class KeyboardViewController: UIInputViewController {
     /// the fold (no division regions reach the extension), so this goes by screen size: no
     /// other iPhone screen is 600 pt or more on its short side (the Duo's inner screen is
     /// 951 × 669, its outer screen 466 × 678).
+    /// The keyboard type of the field the layout was last matched to.
+    private var lastKeyboardType: UIKeyboardType?
+
+    /// Matches the layout to the field's keyboard type: number pads, or the symbols page for
+    /// numbers and punctuation.
+    private func updateInputLayout() {
+        let type = textDocumentProxy.keyboardType ?? .default
+        let layout: KeyboardInputLayout = switch type {
+        case .numberPad, .asciiCapableNumberPad: .numberPad
+        case .decimalPad: .decimalPad
+        // iOS usually shows its own phone pad instead of other keyboards, but just in case.
+        case .phonePad: .phonePad
+        default: .standard
+        }
+        setIfChanged(\.asciiOnly, type == .asciiCapable || type == .asciiCapableNumberPad)
+        // Only when moving to a field of another kind, so the person's own page choice stays.
+        guard type != lastKeyboardType else { return }
+        lastKeyboardType = type
+        setIfChanged(\.inputLayout, layout)
+        state.isShowingPhoneSymbols = false
+        // A numbers-and-punctuation field opens on the symbols page, like the system keyboard.
+        if type == .numbersAndPunctuation { state.isShowingSymbols = true }
+    }
+
+    /// Types text exactly where the cursor is, and says it with Speak Words on.
+    private func insertText(_ text: String, speaking spoken: String?) {
+        textDocumentProxy.insertText(text)
+        if let spoken, state.settings.speakWords {
+            speak(spoken)
+        }
+        updateSuggestions()
+    }
+
+    /// The return key's look for the app's return key type (Send, Search, Go, Done…).
+    private var returnKeyAction: ReturnKeyAction {
+        switch textDocumentProxy.returnKeyType {
+        case .send: .send
+        case .search, .google, .yahoo: .search
+        case .go: .go
+        case .join: .join
+        case .next: .next
+        case .route: .route
+        case .done: .done
+        case .continue: .continue
+        case .emergencyCall: .emergencyCall
+        default: .return
+        }
+    }
+
     private static func isInnerScreen(_ view: UIView) -> Bool {
         guard view.traitCollection.userInterfaceIdiom == .phone,
               let screen = view.window?.windowScene?.screen else { return false }
@@ -422,8 +491,11 @@ class KeyboardViewController: UIInputViewController {
     /// is cleared as soon as the text changes.
     private func updateIntelligentSuggestions(context: String, candidates: [AACWord]) {
         sentenceTask?.cancel()
+        phraseTask?.cancel()
+        phraseTask = nil
         setIfChanged(\.intelligentSuggestions, [])
         setIfChanged(\.isThinkingSentences, false)
+        setIfChanged(\.isThinkingPhrases, false)
         // Prediction Intelligence alone shows the button too (for the Phrase Intelligence
         // page); only ready sentences make it glow.
         setIfChanged(\.showsIntelligenceButton, canUseIntelligence
@@ -433,14 +505,15 @@ class KeyboardViewController: UIInputViewController {
         // The grammatically fitting next words for the Intelligence page's Phrase Intelligence,
         // which is part of Prediction Intelligence (none while that's turned off).
         setIfChanged(\.intelligentWords, state.showsIntelligenceButton && state.settings.useAppleIntelligence ? candidates : [])
-        guard canUseIntelligence, state.settings.useQuickWording else { return }
+        guard canUseIntelligence, WordPredictor.partialWord(in: context).isEmpty else { return }
 
         let sentence = WordPredictor.currentSentence(in: context)
-        guard WordPredictor.partialWord(in: context).isEmpty,
-              sentence.split(separator: " ").count >= 2 else { return }
         let examples = predictor.recentSentences
         // Earlier sentences in the same text, so the meaning fits the conversation.
         let earlier = context.range(of: sentence, options: .backwards).map { String(context[..<$0.lowerBound]) } ?? ""
+        predictNextPhrases(after: sentence, earlier: earlier, examples: examples, candidates: candidates)
+
+        guard state.settings.useQuickWording, sentence.split(separator: " ").count >= 2 else { return }
         sentenceTask = Task { [weak self] in
             // Wait for a pause, so it doesn't work on every tap.
             try? await Task.sleep(for: .seconds(1))
@@ -450,6 +523,37 @@ class KeyboardViewController: UIInputViewController {
             guard !Task.isCancelled else { return }
             self.state.isThinkingSentences = false
             self.state.intelligentSuggestions = sentences.map { IntelligentSuggestion(text: $0) }
+        }
+    }
+
+    /// Phrase Intelligence: reads the whole sentence so far and predicts what comes next
+    /// (1 to 4 words each), shown on the Intelligence page ahead of the keyboard's own
+    /// next-word guesses. Only while that page is open, so the model isn't kept busy for
+    /// nothing; opening the page starts it (see `onPageChange`).
+    private func predictNextPhrases(after sentence: String, earlier: String, examples: [String], candidates: [AACWord]) {
+        guard state.settings.useAppleIntelligence, state.isShowingIntelligence,
+              !sentence.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        state.isThinkingPhrases = true
+        phraseTask = Task { [weak self] in
+            // Wait for a pause, so it doesn't work on every tap.
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            let phrases = await IntelligenceFeatures.nextPhrases(
+                after: sentence,
+                earlier: earlier,
+                examples: examples,
+                likelyWords: candidates.map(\.text)
+            )
+            guard !Task.isCancelled else { return }
+            // A predicted single word that's also a guess keeps that tile (and its picture).
+            let predicted = phrases.map { phrase in
+                candidates.first { $0.text.caseInsensitiveCompare(phrase) == .orderedSame }
+                    ?? WordPredictor.pictured(phrase, kind: .misc)
+            }
+            let shown = Set(predicted.map { $0.text.lowercased() })
+            let rest = candidates.filter { !shown.contains($0.text.lowercased()) }
+            self.state.intelligentWords = predicted + rest
+            self.state.isThinkingPhrases = false
         }
     }
 

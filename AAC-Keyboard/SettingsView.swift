@@ -318,14 +318,14 @@ private struct AppleIntelligenceSection: View {
             Section {
                 featureToggle(
                     "Prediction Intelligence",
-                    detail: "Understands your whole sentence to pick the most natural next words, and gives you more word options to choose from. It also shows Phrase Intelligence (likely next words with pictures) on the keyboard's Intelligence page. The standard engine uses grammar rules and the words you've used, and works on every device.",
+                    detail: "Understands your whole sentence to pick the most natural next words, and gives you more word options to choose from. It also powers Phrase Intelligence on the keyboard's Intelligence page, which reads your whole sentence and predicts what you'll say next, with pictures. The standard engine uses grammar rules and the words you've used, and works on every device.",
                     isOn: $store.settings.useAppleIntelligence,
                     needsPredictions: true,
                     identifier: "predictionIntelligenceToggle"
                 )
                 featureToggle(
                     "Sentence Intelligence",
-                    detail: "Tap a few words, like “want water cold”, and get complete sentences, like “Can I have some cold water please”. They're well written without periods or commas, and use the words you tend to use (it learns from the sentences you send, on this device).",
+                    detail: "Fixes the sentence you wrote, working out what you meant when words are missing or out of order, like “want water cold” → “I want cold water”. It keeps your words, writes without periods or commas, and learns the way you say things from the sentences you send, on this device. If your sentence is already right, there's nothing to fix.",
                     isOn: $store.settings.useQuickWording,
                     needsPredictions: true,
                     identifier: "sentenceIntelligenceToggle"
@@ -409,8 +409,23 @@ private struct ResetButton: View {
 
     var body: some View {
         // Restoring categories only adds things back, so it isn't shown in red.
-        Button(option.title, systemImage: option.systemImage, role: option == .categories ? nil : .destructive) {
-            isConfirming = true
+        Group {
+            if option.isOnDeviceAI {
+                // The On-Device AI resets' icons glow like the On-Device AI row in Settings.
+                Button(role: .destructive) {
+                    isConfirming = true
+                } label: {
+                    Label {
+                        Text(option.title)
+                    } icon: {
+                        GlowingSymbol(name: option.systemImage)
+                    }
+                }
+            } else {
+                Button(option.title, systemImage: option.systemImage, role: option == .categories ? nil : .destructive) {
+                    isConfirming = true
+                }
+            }
         }
         .accessibilityIdentifier("reset-\(option.rawValue)")
         .modifier(ResetConfirmation(option: option, isPresented: $isConfirming, action: action))
@@ -461,6 +476,11 @@ private enum ResetOption: String, CaseIterable, Identifiable {
         case .sentenceIntelligence: "Reset Sentence Intelligence"
         case .everything: "Reset Everything"
         }
+    }
+
+    /// Prediction Intelligence and Sentence Intelligence, whose icons glow.
+    var isOnDeviceAI: Bool {
+        self == .predictionIntelligence || self == .sentenceIntelligence
     }
 
     var systemImage: String {

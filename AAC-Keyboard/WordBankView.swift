@@ -486,14 +486,22 @@ struct SymbolIcon: View {
     /// About the size the emoji appear at. A fixed point size (scaled with the text size),
     /// because the iPad and iPhone Duo sidebar draws symbols in a Label's icon much larger.
     @ScaledMetric(relativeTo: .title3) private var symbolSize: CGFloat = 19
-    /// Raised on a selected (blue) sidebar row, where a blue symbol would disappear.
+    /// Raised on a selected sidebar row. From iOS 27 that row is blue, where a blue symbol
+    /// would disappear, so the symbol turns white. iOS 26 highlights it in light gray, where
+    /// white is hard to see, so there it keeps its color.
     @Environment(\.backgroundProminence) private var backgroundProminence
+
+    private var turnsWhite: Bool {
+        guard backgroundProminence == .increased else { return false }
+        if #available(iOS 27, *) { return true }
+        return false
+    }
 
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: symbolSize, weight: .medium))
             .imageScale(.medium)
-            .foregroundStyle(backgroundProminence == .increased ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+            .foregroundStyle(turnsWhite ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

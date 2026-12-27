@@ -17,6 +17,15 @@ final class KeyboardState {
     var showsGlobeKey = true
     /// Whether to show a key that hides the keyboard, like the system keyboard has on iPad.
     var showsDismissKey = false
+    /// What the app's return key does. Send (like a chat app) and Search turn the return key
+    /// blue with a send arrow or magnifying glass, as on the system keyboard.
+    var returnKeyAction: ReturnKeyAction = .return
+    /// The kind of text the app's field wants (from its `keyboardType`): words, or a number pad.
+    var inputLayout: KeyboardInputLayout = .standard
+    /// Only plain ASCII characters on the symbols page (an "ASCII capable" field).
+    var asciiOnly = false
+    /// The phone pad's second page (+ * # and other dialing symbols).
+    var isShowingPhoneSymbols = false
     /// Whether the person turned on Full Access (needed for speech).
     var hasFullAccess = true
     /// Predicted next words (or completions of a partly typed word) for the suggestion bar.
@@ -24,11 +33,13 @@ final class KeyboardState {
     /// Whether Prediction Intelligence is still picking the next words. The suggestion bar
     /// shows a short loading shimmer until they appear.
     var isRankingSuggestions = false
-    /// Sentence Intelligence's full sentences, shown on the Apple Intelligence page. The
+    /// Sentence Intelligence's fixed sentence, shown on the Apple Intelligence page. The
     /// suggestion bar shows only predicted words.
     var intelligentSuggestions: [IntelligentSuggestion] = []
     /// Whether Sentence Intelligence is still writing sentences (thinking bubbles show).
     var isThinkingSentences = false
+    /// Whether Phrase Intelligence is still predicting what comes next (a glowing panel shows).
+    var isThinkingPhrases = false
     /// The category whose words are showing. Kept here rather than in the view so it
     /// survives the view being rebuilt (e.g. the Settings preview inside a Form).
     var selectedCategoryID: AACCategory.ID? {
@@ -66,7 +77,13 @@ final class KeyboardState {
     func loadQuickPictures() async {
         guard hasFullAccess else { return }
         let missing = intelligentWords.compactMap { word -> (UUID, Int)? in
-            guard word.resolvedPictogramID == nil, let id = BuiltInPictograms.onlineID(for: word.text) else { return nil }
+            // Only tiles whose picture was picked automatically: none yet, or a bundled one
+            // that ARASAAC has a better match for. A word's own chosen picture stays.
+            let isAutomatic = word.pictogramID == nil
+                ? word.resolvedPictogramID == nil
+                : word.pictogramID == BuiltInPictograms.suggestionID(for: word.text)
+            guard isAutomatic, let id = BuiltInPictograms.phraseID(for: word.text),
+                  id != word.resolvedPictogramID else { return nil }
             return (word.id, id)
         }
         guard !missing.isEmpty else { return }
@@ -97,6 +114,67 @@ final class KeyboardState {
     }
 }
 
+/// The keyboard's layout for the kind of text the app's field wants (its `keyboardType`).
+enum KeyboardInputLayout: Equatable {
+    /// Words, with the usual bottom row.
+    case standard
+    /// Digits only.
+    case numberPad
+    /// Digits and the decimal point.
+    case decimalPad
+    /// Digits with phone letters, and + * # on a second page.
+    case phonePad
+
+    var isNumberPad: Bool {
+        self == .numberPad || self == .decimalPad || self == .phonePad
+    }
+}
+
+/// What the return key looks like, from the app's `returnKeyType` (every type in Apple's
+/// virtual keyboard guidelines). Each shows a symbol, so it reads without words.
+enum ReturnKeyAction: Equatable {
+    case `return`, send, search, go, join, next, route, done, `continue`, emergencyCall
+
+    var symbol: String {
+        switch self {
+        case .return: "return"
+        case .send: "arrow.up"
+        case .search: "magnifyingglass"
+        case .go, .continue: "arrow.right"
+        case .join: "person.2.fill"
+        case .next: "chevron.forward"
+        case .route: "arrow.triangle.turn.up.right.diamond.fill"
+        case .done: "checkmark"
+        case .emergencyCall: "phone.fill"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .return: "Return"
+        case .send: "Send"
+        case .search: "Search"
+        case .go: "Go"
+        case .join: "Join"
+        case .next: "Next"
+        case .route: "Route"
+        case .done: "Done"
+        case .continue: "Continue"
+        case .emergencyCall: "Emergency Call"
+        }
+    }
+
+    /// The key's tint, or nil for a plain key. Like the system keyboard, Return and Next
+    /// stay plain; Emergency Call is red.
+    var tint: Color? {
+        switch self {
+        case .return, .next: nil
+        case .emergencyCall: .red
+        default: .blue
+        }
+    }
+}
+
 /// A full sentence from Sentence Intelligence. Choosing it replaces the words of the
 /// current sentence.
 struct IntelligentSuggestion: Identifiable, Equatable {
@@ -114,7 +192,12 @@ struct KeyboardActions {
     /// Inserts a character from the 123 symbols page.
     var insertSymbol: (String) -> Void = { _ in }
     var insertSpace: () -> Void = {}
+    /// Types text exactly where the cursor is (the number pad keys). The second
+    /// value is what to say when Speak Words is on, if anything.
+    var insertText: (String, String?) -> Void = { _, _ in }
     var deleteWord: () -> Void = {}
+    /// Deletes one character (the number pads, where a "word" is a whole number).
+    var deleteCharacter: () -> Void = {}
     var returnKey: () -> Void = {}
     var speakText: () -> Void = {}
     var toggleSpeech: () -> Void = {}
@@ -144,6 +227,14 @@ struct AACKeyboardView: View {
     }
 
     var body: some View {
+        if state.inputLayout.isNumberPad {
+            numberPad
+        } else {
+            wordKeyboard
+        }
+    }
+
+    private var wordKeyboard: some View {
         VStack(spacing: spacing) {
             if showsSuggestionBar {
                 suggestionBar
@@ -342,7 +433,7 @@ struct AACKeyboardView: View {
                     .id(suggestion.id)
                     .keyboardKeyStyle(holdDuration: state.settings.holdDuration, cornerRadius: 12, fallback: KeyboardKeyButtonStyle(cornerRadius: 12))
                     .accessibilityLabel(suggestion.text)
-                    .accessibilityHint("On-Device AI sentence. Replaces the words you typed.")
+                    .accessibilityHint("Your sentence, fixed by On-Device AI. Replaces the words you typed.")
                     .accessibilityAddTraits(.isKeyboardKey)
                 }
             }
@@ -386,15 +477,16 @@ struct AACKeyboardView: View {
         // Matches the visible word, so Voice Control's "Tap Intelligence" works.
         .accessibilityLabel("Intelligence")
         .accessibilityValue(state.intelligentSuggestions.isEmpty ? "" : "Suggestions ready")
-        .accessibilityHint("Shows full sentences and the words likely to come next")
+        .accessibilityHint("Shows what you might say next and your sentence fixed")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Label("Intelligence", systemImage: "sparkles")
         }
     }
 
-    /// The Apple Intelligence page: Sentence Intelligence's full sentences, then Phrase
-    /// Intelligence (the predicted next words with their pictures). Empty sections say
+    /// The Apple Intelligence page: Phrase Intelligence (what will likely come next, read
+    /// from the whole sentence, with pictures), then Sentence Intelligence (the sentence as
+    /// written, fixed). Empty sections say
     /// "Nothing to identify"; while Apple Intelligence works, thinking bubbles show.
     private var intelligenceGrid: some View {
         GeometryReader { proxy in
@@ -420,7 +512,7 @@ struct AACKeyboardView: View {
                     // off in Settings › On-Device AI, the section isn't shown at all.
                     if state.settings.useAppleIntelligence {
                         intelligenceHeader("Phrase Intelligence")
-                        if state.isRankingSuggestions {
+                        if state.isRankingSuggestions || state.isThinkingPhrases {
                             // Apple Intelligence is choosing: one glowing panel where the words will go.
                             IntelligenceGeneratingPanel(cornerRadius: WordTile.cornerRadius)
                                 .frame(height: state.settings.tileSize.height * 2 + spacing)
@@ -449,7 +541,7 @@ struct AACKeyboardView: View {
                             }
                         }
                     }
-                    // Full sentences come last, below the predicted words.
+                    // The fixed sentence comes last, below the predicted words.
                     if state.settings.useQuickWording {
                         intelligenceSection("Sentence Intelligence", suggestions: state.intelligentSuggestions)
                     }
@@ -475,7 +567,7 @@ struct AACKeyboardView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(KeyboardSymbols.groups) { group in
+                    ForEach(KeyboardSymbols.groups(asciiOnly: state.asciiOnly)) { group in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(group.title)
                                 .font(.caption.weight(.semibold))
@@ -642,11 +734,155 @@ struct AACKeyboardView: View {
                 // Holding delete keeps deleting, like the system keyboard.
                 key("delete.left", label: "Delete word", spokenNames: ["Delete word", "Delete"], feedback: .delete, action: actions.deleteWord)
                     .buttonRepeatBehavior(.enabled)
-                key("return", label: "Return", reachesEdge: state.showsDismissKey ? nil : .trailing, action: actions.returnKey)
+                // Shows what return does in this app (Send, Search, Go, Done…), like the system keyboard.
+                let returnKey = state.returnKeyAction
+                key(
+                    returnKey.symbol,
+                    label: returnKey.label,
+                    spokenNames: returnKey == .return ? [] : [returnKey.label, "Return"],
+                    reachesEdge: state.showsDismissKey ? nil : .trailing,
+                    prominentTint: returnKey.tint,
+                    action: actions.returnKey
+                )
                 if state.showsDismissKey {
                     key("keyboard.chevron.compact.down", label: "Hide keyboard", spokenNames: ["Hide keyboard", "Hide"], reachesEdge: .trailing, action: actions.dismissKeyboard)
                 }
             }
+        }
+    }
+
+    // MARK: - Number pads
+
+    /// The letters under each digit, like a phone's keypad.
+    private static let padLetters: [String: String] = [
+        "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ",
+    ]
+
+    /// The number, decimal, and phone pads: big keys in a 3 × 4 grid like the system's, each
+    /// with ARASAAC's picture of the number (counting dots) when pictures are on, so the
+    /// number can be found by how many as well as by its digit. With Speak Words on, each
+    /// key says its number.
+    private var numberPad: some View {
+        let rows: [[String]] = state.isShowingPhoneSymbols
+            ? [["(", ")", "/"], ["-", ",", ";"], ["*", "#", "+"]]
+            : [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+        return VStack(spacing: spacing) {
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(row, id: \.self) { padKey($0) }
+                }
+            }
+            HStack(spacing: spacing) {
+                Group {
+                    switch state.inputLayout {
+                    case .decimalPad:
+                        padKey(Locale.current.decimalSeparator ?? ".")
+                    case .phonePad:
+                        padSwitchKey
+                    default:
+                        Color.clear
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if state.isShowingPhoneSymbols {
+                    padKey("+")
+                } else {
+                    padKey("0")
+                }
+                Button(action: actions.deleteCharacter) {
+                    Image(systemName: "delete.left")
+                        .font(.title2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .buttonStyle(KeyButtonStyle(feedback: .delete, gap: spacing))
+                .buttonRepeatBehavior(.enabled)
+                .accessibilityLabel("Delete")
+                .accessibilityAddTraits(.isKeyboardKey)
+            }
+            // The keyboard must always offer a way to switch keyboards (and to hide it on iPad).
+            if state.showsGlobeKey || state.showsDismissKey {
+                HStack(spacing: spacing) {
+                    if state.showsGlobeKey {
+                        key("globe", label: "Next keyboard", spokenNames: ["Next keyboard", "Globe"], reachesEdge: .leading, action: actions.nextKeyboard)
+                            .frame(maxWidth: 80)
+                    }
+                    Spacer(minLength: 0)
+                    if state.showsDismissKey {
+                        key("keyboard.chevron.compact.down", label: "Hide keyboard", spokenNames: ["Hide keyboard", "Hide"], reachesEdge: .trailing, action: actions.dismissKeyboard)
+                            .frame(maxWidth: 80)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(spacing)
+        .foregroundStyle(.primary)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// One number pad key: the number's picture (if pictures are on), the digit, and the
+    /// phone letters under it.
+    private func padKey(_ text: String) -> some View {
+        let pictureID = state.settings.showSymbols ? BuiltInPictograms.numberPadIDs[text] : nil
+        let letters = Self.padLetters[text]
+        return Button(action: guarded { actions.insertText(text, Self.spokenName(for: text)) }) {
+            HStack(spacing: 8) {
+                if let pictureID, let image = Pictograms.image(for: pictureID) {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .padding(4)
+                        .background(.white, in: .rect(cornerRadius: 6))
+                        .frame(maxHeight: 40)
+                        .accessibilityHidden(true)
+                }
+                VStack(spacing: 0) {
+                    Text(text)
+                        .font(.title2.weight(.medium))
+                    if let letters {
+                        Text(letters)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(KeyButtonStyle(gap: spacing))
+        .accessibilityLabel(Self.spokenName(for: text))
+        .accessibilityAddTraits(.isKeyboardKey)
+        .accessibilityInputLabels([Self.spokenName(for: text), text])
+        .accessibilityShowsLargeContentViewer { Text(text) }
+    }
+
+    /// The phone pad's +*# key, which switches to the dialing symbols and back.
+    private var padSwitchKey: some View {
+        Button {
+            state.isShowingPhoneSymbols.toggle()
+        } label: {
+            Text(state.isShowingPhoneSymbols ? "123" : "+*#")
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(KeyButtonStyle(gap: spacing))
+        .accessibilityLabel(state.isShowingPhoneSymbols ? "Show numbers" : "Show dialing symbols")
+        .accessibilityAddTraits(.isKeyboardKey)
+    }
+
+    /// What VoiceOver and Speak Words say for a number pad key.
+    static func spokenName(for text: String) -> String {
+        switch text {
+        case "*": "star"
+        case "#": "pound"
+        case "+": "plus"
+        case "-": "dash"
+        case "(": "open parenthesis"
+        case ")": "close parenthesis"
+        case "/": "slash"
+        case ",": "comma"
+        case ";": "semicolon"
+        case ".", Locale.current.decimalSeparator ?? ".": "point"
+        default: text
         }
     }
 
@@ -684,14 +920,20 @@ struct AACKeyboardView: View {
         feedback: KeyFeedback.Kind = .space,
         /// Set on the key at either end of the row, whose touch area reaches the keyboard's edge.
         reachesEdge: HorizontalEdge? = nil,
+        /// Tinted (blue, or red for Emergency Call) with a white symbol, like the system
+        /// keyboard's Send key.
+        prominentTint: Color? = nil,
         action: @escaping () -> Void
     ) -> some View {
+        let isProminent = prominentTint != nil
         // Delete repeats while held on purpose, so it isn't limited by Ignore Repeated Taps.
-        Button(action: feedback == .delete ? action : guarded(action)) {
+        return Button(action: feedback == .delete ? action : guarded(action)) {
             Image(systemName: systemImage)
+                .fontWeight(isProminent ? .semibold : nil)
+                .foregroundStyle(isProminent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
                 .frame(minWidth: 22, maxWidth: .infinity, minHeight: Self.keyLabelHeight)
         }
-        .buttonStyle(KeyButtonStyle(feedback: feedback, reachesEdge: reachesEdge, gap: spacing))
+        .buttonStyle(KeyButtonStyle(feedback: feedback, reachesEdge: reachesEdge, gap: spacing, prominentTint: prominentTint))
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isKeyboardKey)
         .accessibilityInputLabels(spokenNames.isEmpty ? [label] : spokenNames)
@@ -765,6 +1007,8 @@ private struct KeyButtonStyle: ButtonStyle {
     var reachesEdge: HorizontalEdge? = nil
     /// The gap between keys. Each key's touch area covers half the gap on either side.
     var gap: CGFloat = 6
+    /// The key's tint, like the system keyboard's blue Send key; nil for a plain key.
+    var prominentTint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         // The keyboard's side margin is the same as the gap between keys.
@@ -773,7 +1017,7 @@ private struct KeyButtonStyle: ButtonStyle {
         configuration.label
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .adaptiveGlass(.regular.interactive(), in: .rect(cornerRadius: 10))
+            .adaptiveGlass(prominentTint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .rect(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .keyPressFeedback(isPressed: configuration.isPressed, kind: feedback)
             .padding(.top, Self.topHitSlop)
@@ -831,6 +1075,15 @@ enum KeyboardSymbols {
     ]
 
     /// Punctuation that attaches to the word before it and is followed by a space.
+    /// The groups to show; an ASCII-capable field gets only plain ASCII characters.
+    static func groups(asciiOnly: Bool) -> [Group] {
+        guard asciiOnly else { return groups }
+        return groups.compactMap { group in
+            let symbols = group.symbols.filter { $0.allSatisfy(\.isASCII) }
+            return symbols.isEmpty ? nil : Group(title: group.title, symbols: symbols)
+        }
+    }
+
     static let sentencePunctuation: Set<String> = [".", ",", "?", "!", ":", ";", "…"]
 
     /// What VoiceOver reads for a symbol key, since some symbols are silent or ambiguous.
@@ -1149,6 +1402,15 @@ private struct SuggestionLoadingShimmer: View {
     let state = KeyboardState(bank: .standard, settings: KeyboardSettings())
     state.suggestions = []
     state.isRankingSuggestions = true
+    return AACKeyboardView(state: state, actions: .preview)
+        .frame(height: 320)
+        .background(Color(.systemGray6))
+}
+
+#Preview("Phone Pad") {
+    let state = KeyboardState(bank: .standard, settings: KeyboardSettings())
+    state.inputLayout = .phonePad
+    state.showsGlobeKey = false
     return AACKeyboardView(state: state, actions: .preview)
         .frame(height: 320)
         .background(Color(.systemGray6))
